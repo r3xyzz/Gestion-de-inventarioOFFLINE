@@ -15,3 +15,5 @@ dist/
 # Editor / sistema
 .vscode/
 Thumbs.db
+
+.pytest_cache/
