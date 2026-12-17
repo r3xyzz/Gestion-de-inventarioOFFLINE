@@ -18,8 +18,8 @@ usando **Python**, **SQLite** y **CustomTkinter**.
 
 ## 🚀 Instalación
 ```bash
-git clone https://github.com/r3xyzz/gestor-inventario.git
-cd gestor-inventario
+git clone https://github.com/r3xyzz/Gestion-de-inventarioOFFLINE.git
+cd Gestion-de-inventarioOFFLINE
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
