@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Base de datos local (cada usuario genera la suya)
+*.db
+
+# Builds de PyInstaller
+build/
+dist/
+*.spec
+
+# Editor / sistema
+.vscode/
+Thumbs.db
