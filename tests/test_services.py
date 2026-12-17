@@ -164,3 +164,64 @@ def test_valor_total_inventario(service):
     service.crear_producto("B", "Clavos", precio=50, stock_inicial=10)
 
     assert service.valor_total_inventario() == 3 * 1000 + 10 * 50
+
+# ---------------------------------------------------------------------------
+# Resumen, historial y exportar a CSV
+# ---------------------------------------------------------------------------
+def test_resumen(service):
+    service.crear_producto("A", "Martillo", precio=1000, stock_inicial=3, stock_minimo=5)
+    service.crear_producto("B", "Clavos", precio=50, stock_inicial=10, stock_minimo=2)
+
+    r = service.resumen()
+
+    assert r.total_productos == 2
+    assert r.total_unidades == 13
+    assert r.valor_total == 3500
+    assert r.productos_stock_bajo == 1
+
+
+def test_historial_detallado_incluye_producto_y_respeta_limite(service):
+    p = service.crear_producto("A", "Martillo", stock_inicial=3)
+    service.registrar_salida(p.id, 1, "venta")
+
+    historial = service.historial_detallado()
+    assert [(m.tipo, prod.sku) for m, prod in historial] == [("salida", "A"), ("entrada", "A")]
+    assert len(service.historial_detallado(limite=1)) == 1
+
+
+def leer_csv(ruta):
+    import csv
+
+    with open(ruta, encoding="utf-8-sig", newline="") as archivo:
+        return list(csv.reader(archivo, delimiter=";"))
+
+
+def test_exportar_inventario_csv(service, tmp_path):
+    cat = service.crear_categoria("Herramientas")
+    service.crear_producto("A", "Martillo", precio=1234.5, stock_inicial=2, stock_minimo=5, categoria_id=cat.id)
+    service.crear_producto("B", "Clavos", precio=50, stock_inicial=10)
+    ruta = tmp_path / "inventario.csv"
+
+    assert service.exportar_inventario_csv(ruta) == 2
+
+    filas = leer_csv(ruta)
+    assert filas[0][0] == "SKU"
+    assert filas[1] == ["B", "Clavos", "", "50", "10", "0", "500", "OK"]
+    assert filas[2] == ["A", "Martillo", "Herramientas", "1234,5", "2", "5", "2469", "Stock bajo"]
+
+
+def test_exportar_movimientos_csv(service, tmp_path):
+    p = service.crear_producto("A", "Martillo", stock_inicial=3)
+    service.registrar_salida(p.id, 1, "venta")
+    ruta = tmp_path / "movimientos.csv"
+
+    assert service.exportar_movimientos_csv(ruta) == 2
+
+    filas = leer_csv(ruta)
+    assert filas[0] == ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Nota"]
+    assert filas[1][1:] == ["A", "Martillo", "salida", "1", "venta"]
+
+
+def test_exportar_a_carpeta_inexistente_da_error_claro(service, tmp_path):
+    with pytest.raises(InventarioError, match="No se pudo guardar"):
+        service.exportar_inventario_csv(tmp_path / "no_existe" / "inventario.csv")

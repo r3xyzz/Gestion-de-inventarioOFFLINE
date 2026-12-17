@@ -5,6 +5,9 @@ Aquí se valida todo antes de guardar y se traducen los errores
 a mensajes claros para el usuario.
 """
 
+import csv
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from app.models import Categoria, Movimiento, Producto
@@ -13,6 +16,23 @@ from app.repository import InventarioRepository
 
 class InventarioError(Exception):
     """Error de negocio con un mensaje listo para mostrar al usuario."""
+
+
+@dataclass
+class Resumen:
+    """Cifras generales del inventario para la pestaña de reportes."""
+
+    total_productos: int
+    total_unidades: int
+    valor_total: float
+    productos_stock_bajo: int
+
+
+def _numero_csv(valor: float) -> str:
+    """Formato que Excel en español entiende: 4990 -> '4990' | 1234.5 -> '1234,5'."""
+    if float(valor).is_integer():
+        return str(int(valor))
+    return str(valor).replace(".", ",")
 
 
 def _validar_entero(valor, campo: str, minimo: int) -> None:
@@ -126,6 +146,66 @@ class InventarioService:
 
     def valor_total_inventario(self) -> float:
         return sum(p.valor_total for p in self.repo.listar_productos())
+
+    def resumen(self) -> Resumen:
+        productos = self.repo.listar_productos()
+        return Resumen(
+            total_productos=len(productos),
+            total_unidades=sum(p.stock for p in productos),
+            valor_total=sum(p.valor_total for p in productos),
+            productos_stock_bajo=sum(p.stock_bajo for p in productos),
+        )
+
+    def historial_detallado(self, limite: Optional[int] = None) -> list[tuple[Movimiento, Producto]]:
+        """Movimientos (del más reciente al más antiguo) junto a su producto."""
+        productos = {p.id: p for p in self.repo.listar_productos()}
+        movimientos = self.repo.listar_movimientos()[:limite]
+        return [(m, productos[m.producto_id]) for m in movimientos]
+
+    # ------------------------------------------------------------------
+    # Exportar a CSV (se abre directo en Excel)
+    # ------------------------------------------------------------------
+    def exportar_inventario_csv(self, ruta: str | Path) -> int:
+        """Guarda todos los productos en un CSV. Devuelve cuántas filas escribió."""
+        categorias = {c.id: c.nombre for c in self.repo.listar_categorias()}
+        productos = self.repo.listar_productos()
+        filas = [
+            [
+                p.sku,
+                p.nombre,
+                categorias.get(p.categoria_id, ""),
+                _numero_csv(p.precio),
+                p.stock,
+                p.stock_minimo,
+                _numero_csv(p.valor_total),
+                "Stock bajo" if p.stock_bajo else "OK",
+            ]
+            for p in productos
+        ]
+        encabezado = ["SKU", "Nombre", "Categoría", "Precio", "Stock", "Stock mínimo", "Valor total", "Estado"]
+        self._escribir_csv(ruta, encabezado, filas)
+        return len(filas)
+
+    def exportar_movimientos_csv(self, ruta: str | Path) -> int:
+        """Guarda el historial de movimientos en un CSV. Devuelve cuántas filas escribió."""
+        filas = [
+            [m.fecha, p.sku, p.nombre, m.tipo, m.cantidad, m.nota or ""]
+            for m, p in self.historial_detallado()
+        ]
+        encabezado = ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Nota"]
+        self._escribir_csv(ruta, encabezado, filas)
+        return len(filas)
+
+    @staticmethod
+    def _escribir_csv(ruta: str | Path, encabezado: list, filas: list) -> None:
+        # utf-8-sig: Excel reconoce los acentos | ";" : separador de Excel en español
+        try:
+            with open(ruta, "w", newline="", encoding="utf-8-sig") as archivo:
+                escritor = csv.writer(archivo, delimiter=";")
+                escritor.writerow(encabezado)
+                escritor.writerows(filas)
+        except OSError as e:
+            raise InventarioError(f"No se pudo guardar el archivo: {e.strerror}") from None
 
     # ------------------------------------------------------------------
     # Ayudantes internos (el _ indica que son de uso interno)

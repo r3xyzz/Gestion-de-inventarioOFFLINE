@@ -1,12 +1,12 @@
 """Pestaña de productos: búsqueda, tabla y botones de acción."""
 
-from tkinter import font as tkfont
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
 import customtkinter as ctk
 
 from app.services import InventarioError, InventarioService
 from app.ui.dialogs import MovimientoDialog, ProductoDialog
+from app.ui.tabla import crear_tabla, formatear_precio
 
 TODAS = "Todas las categorías"
 
@@ -20,15 +20,6 @@ COLUMNAS = [
     ("minimo", "Mínimo", 80, "center"),
     ("estado", "Estado", 120, "center"),
 ]
-
-
-def formatear_precio(valor: float) -> str:
-    """4990 -> $4.990 | 1234.5 -> $1.234,50"""
-    if float(valor).is_integer():
-        texto = f"{valor:,.0f}"
-    else:
-        texto = f"{valor:,.2f}"
-    return "$" + texto.translate(str.maketrans(",.", ".,"))
 
 
 class ProductsView(ctk.CTkFrame):
@@ -73,65 +64,9 @@ class ProductsView(ctk.CTkFrame):
             )
 
     def _crear_tabla(self):
-        contenedor = ctk.CTkFrame(self)
+        contenedor, self.tabla = crear_tabla(self, COLUMNAS, columna_flexible="nombre")
         contenedor.pack(fill="both", expand=True)
-
-        self._aplicar_estilo_tabla()
-        self.tabla = ttk.Treeview(
-            contenedor,
-            columns=[c[0] for c in COLUMNAS],
-            show="headings",
-            style="Inventario.Treeview",
-            selectmode="browse",
-        )
-        for clave, titulo, ancho, alineacion in COLUMNAS:
-            self.tabla.heading(clave, text=titulo, anchor=alineacion)
-            self.tabla.column(clave, width=ancho, anchor=alineacion, stretch=clave == "nombre")
-
-        scroll = ctk.CTkScrollbar(contenedor, command=self.tabla.yview)
-        self.tabla.configure(yscrollcommand=scroll.set)
-        self.tabla.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=6)
-        scroll.pack(side="right", fill="y", pady=6)
-
-        oscuro = ctk.get_appearance_mode() == "Dark"
-        self.tabla.tag_configure("bajo", foreground="#ff6b6b" if oscuro else "#c62828")
         self.tabla.bind("<Double-1>", lambda _e: self.editar())
-
-    def _aplicar_estilo_tabla(self):
-        """ttk.Treeview no es de CustomTkinter, así que lo pintamos a mano."""
-        oscuro = ctk.get_appearance_mode() == "Dark"
-        fondo = "#2b2b2b" if oscuro else "#ffffff"
-        texto = "#e5e5e5" if oscuro else "#1a1a1a"
-        cabecera = "#333333" if oscuro else "#e8e8e8"
-
-        fuente = tkfont.Font(family="Segoe UI", size=11)
-        style = ttk.Style(self)
-        style.theme_use("clam")
-        style.configure(
-            "Inventario.Treeview",
-            background=fondo,
-            fieldbackground=fondo,
-            foreground=texto,
-            font=fuente,
-            rowheight=fuente.metrics("linespace") + 12,
-            borderwidth=0,
-        )
-        style.configure(
-            "Inventario.Treeview.Heading",
-            background=cabecera,
-            foreground=texto,
-            font=("Segoe UI", 11, "bold"),
-            relief="flat",
-            padding=6,
-        )
-        style.map("Inventario.Treeview.Heading", background=[("active", cabecera)])
-        # Quitar el borde claro que el tema "clam" dibuja alrededor de la tabla
-        style.layout("Inventario.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
-        style.map(
-            "Inventario.Treeview",
-            background=[("selected", "#1f6aa5")],
-            foreground=[("selected", "#ffffff")],
-        )
 
     def _crear_barra_inferior(self):
         self.etiqueta_resumen = ctk.CTkLabel(self, text="", anchor="w")
@@ -171,7 +106,7 @@ class ProductsView(ctk.CTkFrame):
                     p.stock_minimo,
                     "⚠ Stock bajo" if p.stock_bajo else "OK",
                 ),
-                tags=("bajo",) if p.stock_bajo else (),
+                tags=("alerta",) if p.stock_bajo else (),
             )
         # Mantener seleccionado el producto que estaba elegido
         if seleccion and self.tabla.exists(seleccion[0]):
