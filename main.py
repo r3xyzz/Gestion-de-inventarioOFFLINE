@@ -1,21 +1,26 @@
-"""Punto de entrada de la aplicación."""
+"""Punto de entrada: prepara la base de datos y abre la ventana."""
 
-from app.database import DB_PATH, get_connection, init_db
+import customtkinter as ctk
+
+from app.database import get_connection, init_db
+from app.repository import InventarioRepository
+from app.services import InventarioService
+from app.ui.main_window import MainWindow
 
 
 def main():
     init_db()
-
-    # Comprobación temporal: lista las tablas creadas
     conn = get_connection()
-    filas = conn.execute(
-        "SELECT name FROM sqlite_master "
-        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).fetchall()
-    conn.close()
+    service = InventarioService(InventarioRepository(conn))
 
-    print(f"Base de datos lista en: {DB_PATH}")
-    print("Tablas:", ", ".join(fila["name"] for fila in filas))
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
+
+    app = MainWindow(service)
+    try:
+        app.mainloop()
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":
