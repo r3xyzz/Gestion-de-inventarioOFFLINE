@@ -1,14 +1,15 @@
 """Pestaña de productos: búsqueda, tabla y botones de acción."""
 
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from app.services import InventarioError, InventarioService
-from app.ui.dialogs import MovimientoDialog, ProductoDialog
+from app.services import ImportacionError, InventarioError, InventarioService
+from app.ui.dialogs import CategoriasDialog, MovimientoDialog, ProductoDialog
 from app.ui.tabla import crear_tabla, formatear_precio
 
 TODAS = "Todas las categorías"
+MAX_ERRORES_VISIBLES = 10
 
 # (clave, título, ancho, alineación)
 COLUMNAS = [
@@ -69,8 +70,14 @@ class ProductsView(ctk.CTkFrame):
         self.tabla.bind("<Double-1>", lambda _e: self.editar())
 
     def _crear_barra_inferior(self):
-        self.etiqueta_resumen = ctk.CTkLabel(self, text="", anchor="w")
-        self.etiqueta_resumen.pack(fill="x", pady=(8, 0))
+        barra = ctk.CTkFrame(self, fg_color="transparent")
+        barra.pack(fill="x", pady=(8, 0))
+        ctk.CTkButton(barra, text="⬆ Importar CSV", width=130, command=self.importar).pack(side="right")
+        ctk.CTkButton(barra, text="Categorías", width=110, command=self.gestionar_categorias).pack(
+            side="right", padx=(0, 8)
+        )
+        self.etiqueta_resumen = ctk.CTkLabel(barra, text="", anchor="w")
+        self.etiqueta_resumen.pack(side="left")
 
     # ------------------------------------------------------------------
     # Datos
@@ -146,6 +153,38 @@ class ProductsView(ctk.CTkFrame):
         producto = self._producto_seleccionado()
         if producto:
             self._abrir(MovimientoDialog(self, self.service, producto, tipo))
+
+    def gestionar_categorias(self):
+        self._abrir(CategoriasDialog(self, self.service))
+
+    def importar(self):
+        ruta = filedialog.askopenfilename(
+            title="Importar productos", filetypes=[("Archivo CSV", "*.csv")]
+        )
+        if not ruta:  # el usuario canceló
+            return
+        try:
+            resultado = self.service.importar_productos_csv(ruta)
+        except ImportacionError as e:
+            detalle = "\n".join(e.errores[:MAX_ERRORES_VISIBLES])
+            restantes = len(e.errores) - MAX_ERRORES_VISIBLES
+            if restantes > 0:
+                detalle += f"\n... y {restantes} más."
+            messagebox.showerror(
+                "No se importó nada", f"Corrige estos errores en el archivo:\n\n{detalle}"
+            )
+            return
+        except InventarioError as e:
+            messagebox.showerror("No se importó nada", str(e))
+            return
+        self.recargar()
+
+        mensaje = f"Productos creados: {resultado.creados}"
+        if resultado.omitidos:
+            mensaje += f"\nOmitidos porque su SKU ya existía: {len(resultado.omitidos)}"
+        if resultado.columnas_ignoradas:
+            mensaje += f"\nColumnas no reconocidas: {', '.join(resultado.columnas_ignoradas)}"
+        messagebox.showinfo("Importación lista", mensaje)
 
     def eliminar(self):
         producto = self._producto_seleccionado()

@@ -6,12 +6,18 @@ a mensajes claros para el usuario.
 """
 
 import csv
+import math
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from app import backup, importador
 from app.models import Categoria, Movimiento, Producto
+from app.database import DB_PATH
 from app.repository import InventarioRepository
+
+CARPETA_RESPALDOS = DB_PATH.parent / "respaldos"
 
 
 class InventarioError(Exception):
@@ -28,6 +34,21 @@ class Resumen:
     productos_stock_bajo: int
 
 
+@dataclass
+class ResultadoImportacion:
+    creados: int
+    omitidos: list[str]  # SKU que ya existían: no se modifican
+    columnas_ignoradas: list[str]
+
+
+class ImportacionError(InventarioError):
+    """El CSV tiene filas con errores. No se importó nada."""
+
+    def __init__(self, errores: list[str]):
+        self.errores = errores
+        super().__init__("\n".join(errores))
+
+
 def _numero_csv(valor: float) -> str:
     """Formato que Excel en español entiende: 4990 -> '4990' | 1234.5 -> '1234,5'."""
     if float(valor).is_integer():
@@ -42,19 +63,29 @@ def _validar_entero(valor, campo: str, minimo: int) -> None:
 
 
 class InventarioService:
-    def __init__(self, repo: InventarioRepository):
+    def __init__(self, repo: InventarioRepository, carpeta_respaldos: str | Path = CARPETA_RESPALDOS):
         self.repo = repo
+        self.carpeta_respaldos = Path(carpeta_respaldos)
 
     # ------------------------------------------------------------------
     # Categorías
     # ------------------------------------------------------------------
     def crear_categoria(self, nombre: str) -> Categoria:
+        return self.repo.crear_categoria(self._validar_nombre_categoria(nombre))
+
+    def renombrar_categoria(self, categoria_id: int, nombre: str) -> None:
+        nombre = self._validar_nombre_categoria(nombre, ignorar_id=categoria_id)
+        if not self.repo.renombrar_categoria(categoria_id, nombre):
+            raise InventarioError("La categoría no existe.")
+
+    def _validar_nombre_categoria(self, nombre: str, ignorar_id: Optional[int] = None) -> str:
         nombre = (nombre or "").strip()
         if not nombre:
             raise InventarioError("El nombre de la categoría no puede estar vacío.")
-        if any(c.nombre.lower() == nombre.lower() for c in self.repo.listar_categorias()):
-            raise InventarioError(f"Ya existe la categoría '{nombre}'.")
-        return self.repo.crear_categoria(nombre)
+        for c in self.repo.listar_categorias():
+            if c.id != ignorar_id and c.nombre.lower() == nombre.lower():
+                raise InventarioError(f"Ya existe la categoría '{nombre}'.")
+        return nombre
 
     def listar_categorias(self) -> list[Categoria]:
         return self.repo.listar_categorias()
@@ -208,6 +239,83 @@ class InventarioService:
             raise InventarioError(f"No se pudo guardar el archivo: {e.strerror}") from None
 
     # ------------------------------------------------------------------
+    # Importar desde CSV
+    # ------------------------------------------------------------------
+    def importar_productos_csv(self, ruta: str | Path) -> ResultadoImportacion:
+        """Crea los productos de un CSV con el mismo formato que se exporta.
+
+        Los SKU que ya existen se omiten sin cambiarlos. Si alguna fila tiene
+        errores no se importa nada, para no dejar el inventario a medias.
+        """
+        try:
+            filas, ignoradas = importador.leer_csv(ruta)
+        except OSError as e:
+            raise InventarioError(f"No se pudo leer el archivo: {e.strerror}") from None
+        except importador.CsvError as e:
+            raise InventarioError(str(e)) from None
+
+        existentes = {p.sku for p in self.repo.listar_productos()}
+        vistos: dict[str, int] = {}
+        nuevos, omitidos, errores = [], [], []
+        for fila in filas:
+            try:
+                producto = self._producto_desde_csv(fila)
+                if producto.sku in vistos:
+                    raise InventarioError(
+                        f"el SKU '{producto.sku}' está repetido (línea {vistos[producto.sku]})"
+                    )
+            except (ValueError, InventarioError) as e:
+                errores.append(f"Línea {fila.linea}: {e}")
+                continue
+            vistos[producto.sku] = fila.linea
+            if producto.sku in existentes:
+                omitidos.append(producto.sku)
+            else:
+                nuevos.append((producto, fila.datos.get("categoria", "")))
+
+        if errores:
+            raise ImportacionError(errores)
+        self.repo.importar_productos(nuevos)
+        return ResultadoImportacion(len(nuevos), omitidos, ignoradas)
+
+    def _producto_desde_csv(self, fila: importador.FilaCsv) -> Producto:
+        if fila.sobran_datos:
+            raise ValueError("tiene más datos que columnas (¿falta poner comillas a un texto o precio?)")
+        datos = fila.datos
+        producto = Producto(
+            sku=importador.leer_sku(datos.get("sku", "")),
+            nombre=datos.get("nombre", ""),
+            precio=importador.leer_precio(datos.get("precio", "")),
+            stock=importador.leer_entero(datos.get("stock", ""), "el stock"),
+            stock_minimo=importador.leer_entero(datos.get("stock_minimo", ""), "el stock mínimo"),
+        )
+        self._normalizar_y_validar(producto)
+        return producto
+
+    # ------------------------------------------------------------------
+    # Copias de seguridad
+    # ------------------------------------------------------------------
+    def respaldar(self, ruta: str | Path) -> Path:
+        return self._con_respaldo(backup.crear_respaldo, ruta)
+
+    def respaldo_automatico(self) -> Optional[Path]:
+        """Copia del día. Devuelve None si ya existe o si no hay datos."""
+        return self._con_respaldo(backup.respaldo_automatico, self.carpeta_respaldos)
+
+    def restaurar(self, ruta: str | Path) -> Path:
+        """Reemplaza todos los datos. Devuelve la copia de los datos anteriores."""
+        return self._con_respaldo(backup.restaurar_respaldo, ruta, self.carpeta_respaldos)
+
+    def _con_respaldo(self, funcion, *args):
+        """Ejecuta una función de backup traduciendo sus errores."""
+        try:
+            return funcion(self.repo.conn, *args)
+        except backup.RespaldoError as e:
+            raise InventarioError(str(e)) from None
+        except (OSError, sqlite3.Error) as e:
+            raise InventarioError(f"Falló la copia de seguridad: {e}") from None
+
+    # ------------------------------------------------------------------
     # Ayudantes internos (el _ indica que son de uso interno)
     # ------------------------------------------------------------------
     def _registrar_movimiento(
@@ -243,6 +351,7 @@ class InventarioService:
         if (
             isinstance(producto.precio, bool)
             or not isinstance(producto.precio, (int, float))
+            or not math.isfinite(producto.precio)  # descarta nan e inf
             or producto.precio < 0
         ):
             raise InventarioError("El precio debe ser un número mayor o igual a 0.")

@@ -30,6 +30,13 @@ class InventarioRepository:
         filas = self.conn.execute("SELECT * FROM categorias ORDER BY nombre")
         return [Categoria.from_row(fila) for fila in filas]
 
+    def renombrar_categoria(self, categoria_id: int, nombre: str) -> bool:
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE categorias SET nombre = ? WHERE id = ?", (nombre, categoria_id)
+            )
+        return cur.rowcount > 0
+
     def eliminar_categoria(self, categoria_id: int) -> bool:
         with self.conn:
             cur = self.conn.execute(
@@ -58,6 +65,43 @@ class InventarioRepository:
             )
         producto.id = cur.lastrowid
         return producto
+
+    def importar_productos(self, filas: list[tuple[Producto, str]]) -> None:
+        """Crea muchos productos en UNA sola transacción: o entran todos, o ninguno.
+
+        Cada fila es (producto, nombre de categoría). Las categorías que no
+        existen se crean, y el stock queda registrado como una entrada.
+        """
+        categorias = {c.nombre.lower(): c.id for c in self.listar_categorias()}
+        with self.conn:
+            for producto, categoria in filas:
+                categoria_id = None
+                if categoria:
+                    categoria_id = categorias.get(categoria.lower())
+                    if categoria_id is None:
+                        categoria_id = self.conn.execute(
+                            "INSERT INTO categorias (nombre) VALUES (?)", (categoria,)
+                        ).lastrowid
+                        categorias[categoria.lower()] = categoria_id
+                producto_id = self.conn.execute(
+                    """
+                    INSERT INTO productos (sku, nombre, categoria_id, precio, stock, stock_minimo)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        producto.sku,
+                        producto.nombre,
+                        categoria_id,
+                        producto.precio,
+                        producto.stock,
+                        producto.stock_minimo,
+                    ),
+                ).lastrowid
+                if producto.stock > 0:
+                    self.conn.execute(
+                        "INSERT INTO movimientos (producto_id, tipo, cantidad, nota) VALUES (?, ?, ?, ?)",
+                        (producto_id, "entrada", producto.stock, "Stock inicial"),
+                    )
 
     def obtener_producto(self, producto_id: int) -> Optional[Producto]:
         fila = self.conn.execute(

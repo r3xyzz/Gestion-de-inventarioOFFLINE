@@ -17,6 +17,7 @@ def main():
     ctk.set_default_color_theme("blue")
 
     app = MainWindow(service)
+    app.after(300, app.respaldo_automatico)  # con la ventana ya visible, por si hay que avisar
     try:
         app.mainloop()
     finally:

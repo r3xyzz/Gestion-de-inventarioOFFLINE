@@ -23,5 +23,5 @@ def repo(conn):
 
 
 @pytest.fixture
-def service(repo):
-    return InventarioService(repo)
+def service(repo, tmp_path):
+    return InventarioService(repo, carpeta_respaldos=tmp_path / "respaldos")

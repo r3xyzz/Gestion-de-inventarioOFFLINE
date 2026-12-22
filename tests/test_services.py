@@ -45,6 +45,8 @@ def test_no_permite_sku_duplicado(service):
         ({"sku": "A", "nombre": "   "}, "nombre"),
         ({"sku": "A", "nombre": "X", "precio": -1}, "precio"),
         ({"sku": "A", "nombre": "X", "precio": "gratis"}, "precio"),
+        ({"sku": "A", "nombre": "X", "precio": float("nan")}, "precio"),
+        ({"sku": "A", "nombre": "X", "precio": float("inf")}, "precio"),
         ({"sku": "A", "nombre": "X", "stock_minimo": -3}, "stock mínimo"),
         ({"sku": "A", "nombre": "X", "stock_inicial": 2.5}, "stock inicial"),
         ({"sku": "A", "nombre": "X", "categoria_id": 999}, "categoría"),
@@ -64,6 +66,17 @@ def test_actualizar_producto(service):
 
     assert actualizado.nombre == "Martillo grande"
     assert actualizado.precio == 5990
+
+
+@pytest.mark.parametrize("precio", [float("nan"), float("inf")])
+def test_actualizar_rechaza_precio_no_finito(service, precio):
+    p = service.crear_producto("MRT-001", "Martillo", 4990)
+    p.precio = precio
+
+    with pytest.raises(InventarioError, match="precio"):
+        service.actualizar_producto(p)
+
+    assert service.obtener_producto(p.id).precio == 4990
 
 
 def test_actualizar_no_permite_sku_de_otro_producto(service):
@@ -164,6 +177,30 @@ def test_valor_total_inventario(service):
     service.crear_producto("B", "Clavos", precio=50, stock_inicial=10)
 
     assert service.valor_total_inventario() == 3 * 1000 + 10 * 50
+
+
+def test_renombrar_categoria(service):
+    cat = service.crear_categoria("Pintura")
+    service.crear_categoria("Clavos")
+
+    service.renombrar_categoria(cat.id, " PINTURA ")  # cambiar solo mayúsculas es válido
+
+    assert [c.nombre for c in service.listar_categorias()] == ["Clavos", "PINTURA"]
+
+
+@pytest.mark.parametrize("nombre, mensaje", [("  ", "vacío"), ("clavos", "Ya existe")])
+def test_renombrar_categoria_rechaza_nombres_invalidos(service, nombre, mensaje):
+    cat = service.crear_categoria("Pintura")
+    service.crear_categoria("Clavos")
+
+    with pytest.raises(InventarioError, match=mensaje):
+        service.renombrar_categoria(cat.id, nombre)
+
+
+def test_renombrar_categoria_inexistente(service):
+    with pytest.raises(InventarioError, match="no existe"):
+        service.renombrar_categoria(999, "X")
+
 
 # ---------------------------------------------------------------------------
 # Resumen, historial y exportar a CSV

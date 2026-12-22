@@ -1,4 +1,4 @@
-"""Ventanas emergentes: formulario de producto y registro de movimientos."""
+"""Ventanas emergentes: productos, movimientos y categorías."""
 
 from tkinter import messagebox
 
@@ -6,6 +6,7 @@ import customtkinter as ctk
 
 from app.models import Producto
 from app.services import InventarioError, InventarioService
+from app.ui.tabla import crear_tabla
 
 SIN_CATEGORIA = "Sin categoría"
 
@@ -213,3 +214,104 @@ class MovimientoDialog(DialogoBase):
             self.mostrar_error(e)
             return
         self.destroy()
+
+
+# ----------------------------------------------------------------------
+# Crear / renombrar / eliminar categorías
+# ----------------------------------------------------------------------
+class CategoriasDialog(DialogoBase):
+    def __init__(self, master, service: InventarioService):
+        self.service = service
+        super().__init__(master, "Categorías")
+
+        cuerpo = ctk.CTkFrame(self, fg_color="transparent")
+        cuerpo.pack(padx=24, pady=20)
+
+        columnas = [("nombre", "Categoría", 270, "w"), ("productos", "Productos", 110, "center")]
+        contenedor, self.tabla = crear_tabla(cuerpo, columnas, columna_flexible="nombre")
+        contenedor.pack(fill="both", expand=True)
+        self.tabla.bind("<<TreeviewSelect>>", lambda _e: self._al_seleccionar())
+
+        self.entrada_nombre = ctk.CTkEntry(cuerpo, placeholder_text="Nombre de la categoría")
+        self.entrada_nombre.pack(fill="x", pady=12)
+
+        botones = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        botones.pack(fill="x")
+        for texto, comando, extra in [
+            ("Agregar", self.agregar, {}),
+            ("Renombrar", self.renombrar, {}),
+            ("Eliminar", self.eliminar, {"fg_color": "#c62828", "hover_color": "#8e0000"}),
+            ("Cerrar", self.destroy, {"fg_color": "gray"}),
+        ]:
+            ctk.CTkButton(botones, text=texto, width=95, command=comando, **extra).pack(
+                side="left", padx=(0, 6)
+            )
+        self._recargar()
+        self.after(200, self.entrada_nombre.focus_set)
+
+    def _recargar(self):
+        self.categorias = {c.id: c.nombre for c in self.service.listar_categorias()}
+        self.tabla.delete(*self.tabla.get_children())
+        for id_, nombre in self.categorias.items():
+            self.tabla.insert("", "end", iid=str(id_), values=(nombre, self._cantidad_productos(id_)))
+        self.entrada_nombre.delete(0, "end")
+
+    def _cantidad_productos(self, categoria_id: int) -> int:
+        return len(self.service.buscar_productos(categoria_id=categoria_id))
+
+    def _seleccionada(self) -> int | None:
+        seleccion = self.tabla.selection()
+        return int(seleccion[0]) if seleccion else None
+
+    def _exigir_seleccion(self) -> int:
+        categoria_id = self._seleccionada()
+        if categoria_id is None:
+            raise InventarioError("Primero haz clic en una categoría de la lista.")
+        return categoria_id
+
+    def _al_seleccionar(self):
+        categoria_id = self._seleccionada()
+        if categoria_id is not None:
+            self.entrada_nombre.delete(0, "end")
+            self.entrada_nombre.insert(0, self.categorias[categoria_id])
+
+    def guardar(self):
+        """Tecla Enter: renombra la categoría elegida o, si no hay ninguna, agrega."""
+        if self._seleccionada() is None:
+            self.agregar()
+        else:
+            self.renombrar()
+
+    def agregar(self):
+        try:
+            self.service.crear_categoria(self.entrada_nombre.get())
+        except InventarioError as e:
+            self.mostrar_error(e)
+            return
+        self._recargar()
+
+    def renombrar(self):
+        try:
+            self.service.renombrar_categoria(self._exigir_seleccion(), self.entrada_nombre.get())
+        except InventarioError as e:
+            self.mostrar_error(e)
+            return
+        self._recargar()
+
+    def eliminar(self):
+        try:
+            categoria_id = self._exigir_seleccion()
+            cantidad = self._cantidad_productos(categoria_id)
+            confirmar = messagebox.askyesno(
+                "Eliminar categoría",
+                f"¿Eliminar la categoría '{self.categorias[categoria_id]}'?\n\n"
+                f"Productos que quedarán sin categoría: {cantidad}. No se borra ningún producto.",
+                icon="warning",
+                parent=self,
+            )
+            if confirmar:
+                self.service.eliminar_categoria(categoria_id)
+        except InventarioError as e:
+            self.mostrar_error(e)
+            return
+        self._recargar()
