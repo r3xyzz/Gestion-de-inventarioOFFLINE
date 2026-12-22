@@ -9,14 +9,16 @@ en un archivo local (`inventario.db`), sin servidores ni conexión a internet.
 ## ✨ Funcionalidades
 - [x] Crear, editar y eliminar productos y categorías
 - [x] Registro de entradas y salidas de stock con historial
+- [x] Historial por producto y ajuste de stock por conteo físico
 - [x] Validaciones: SKU único, sin precios negativos, no se puede sacar más stock del que hay
 - [x] Alertas de stock bajo (filas en rojo)
 - [x] Búsqueda por nombre o SKU y filtro por categoría
-- [x] Reportes: resumen del inventario, productos con stock bajo y últimos movimientos
+- [x] Tablas ordenables con un clic en el encabezado
+- [x] Reportes: resumen del inventario, productos con stock bajo y últimos movimientos, con filtro por fecha y tipo
 - [x] Importar productos desde CSV
 - [x] Copias de seguridad: automática cada día, manual y restauración
 - [x] Exportar inventario y movimientos a CSV (se abre directo en Excel)
-- [x] 96 tests automatizados con pytest
+- [x] 120 tests automatizados con pytest
 
 ![Pestaña de reportes](docs/img/reportes.png)
 

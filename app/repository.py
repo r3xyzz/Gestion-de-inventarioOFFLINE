@@ -1,5 +1,6 @@
 """Acceso a datos: todas las consultas SQL del inventario viven aquí."""
 
+from datetime import date
 from typing import Optional
 
 from app.models import Categoria, Movimiento, Producto
@@ -121,7 +122,7 @@ class InventarioRepository:
         """Lista productos, filtrando por texto (nombre o SKU) y/o categoría."""
         patron = f"%{busqueda.strip()}%"
         sql = "SELECT * FROM productos WHERE (nombre LIKE ? OR sku LIKE ?)"
-        params = [patron, patron]
+        params: list[str | int] = [patron, patron]
         if categoria_id is not None:
             sql += " AND categoria_id = ?"
             params.append(categoria_id)
@@ -184,12 +185,25 @@ class InventarioRepository:
         ).fetchone()
         return Movimiento.from_row(fila)
 
-    def listar_movimientos(self, producto_id: Optional[int] = None) -> list[Movimiento]:
-        """Historial de movimientos, del más reciente al más antiguo."""
+    def listar_movimientos(
+        self,
+        producto_id: Optional[int] = None,
+        tipo: Optional[str] = None,
+        desde: Optional[date] = None,
+        hasta: Optional[date] = None,
+    ) -> list[Movimiento]:
+        """Historial de movimientos, del más reciente al más antiguo.
+        Las fechas `desde` y `hasta` están incluidas."""
+        filtros = [
+            ("producto_id = ?", producto_id),
+            ("tipo = ?", tipo),
+            ("date(fecha) >= ?", desde.isoformat() if desde else None),
+            ("date(fecha) <= ?", hasta.isoformat() if hasta else None),
+        ]
+        activos = [(condicion, valor) for condicion, valor in filtros if valor is not None]
         sql = "SELECT * FROM movimientos"
-        params = []
-        if producto_id is not None:
-            sql += " WHERE producto_id = ?"
-            params.append(producto_id)
+        if activos:
+            sql += " WHERE " + " AND ".join(condicion for condicion, _ in activos)
+        params = [valor for _, valor in activos]
         sql += " ORDER BY fecha DESC, id DESC"
         return [Movimiento.from_row(fila) for fila in self.conn.execute(sql, params)]

@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from app.models import Producto
 from app.services import InventarioError, InventarioService
-from app.ui.tabla import crear_tabla
+from app.ui.tabla import colorear_movimientos, crear_tabla, texto_tipo
 
 SIN_CATEGORIA = "Sin categoría"
 
@@ -78,7 +78,7 @@ class ProductoDialog(DialogoBase):
         self.service = service
         self.producto = producto
         self.es_nuevo = producto is None
-        super().__init__(master, "Nuevo producto" if self.es_nuevo else f"Editar {producto.sku}")
+        super().__init__(master, "Nuevo producto" if producto is None else f"Editar {producto.sku}")
 
         form = ctk.CTkFrame(self, fg_color="transparent")
         form.pack(padx=24, pady=20)
@@ -113,7 +113,7 @@ class ProductoDialog(DialogoBase):
 
         self.botones(fila + 1, form)
 
-        if not self.es_nuevo:
+        if producto is not None:
             self._rellenar(producto)
         self.after(200, self.entradas["sku"].focus_set)
 
@@ -151,7 +151,7 @@ class ProductoDialog(DialogoBase):
             stock_minimo = a_entero(self.entradas["stock_minimo"].get(), "El stock mínimo")
             categoria_id = self.categorias.get(self.menu_categoria.get())
 
-            if self.es_nuevo:
+            if self.producto is None:
                 stock_inicial = a_entero(self.entradas["stock_inicial"].get(), "El stock inicial")
                 self.service.crear_producto(
                     sku, nombre, precio, stock_inicial, stock_minimo, categoria_id
@@ -170,14 +170,23 @@ class ProductoDialog(DialogoBase):
 
 
 # ----------------------------------------------------------------------
-# Entrada / salida de stock
+# Entrada / salida / ajuste de stock
 # ----------------------------------------------------------------------
+# tipo -> (título, etiqueta de la cantidad, ejemplo de nota)
+TEXTOS_MOVIMIENTO = {
+    "entrada": ("Registrar entrada", "Cantidad *", "compra"),
+    "salida": ("Registrar salida", "Cantidad *", "venta"),
+    "ajuste": ("Ajustar stock por conteo", "Stock contado *", "conteo mensual"),
+}
+
+
 class MovimientoDialog(DialogoBase):
     def __init__(self, master, service: InventarioService, producto: Producto, tipo: str):
         self.service = service
         self.producto = producto
         self.tipo = tipo
-        super().__init__(master, "Registrar entrada" if tipo == "entrada" else "Registrar salida")
+        titulo, etiqueta_cantidad, ejemplo_nota = TEXTOS_MOVIMIENTO[tipo]
+        super().__init__(master, titulo)
 
         form = ctk.CTkFrame(self, fg_color="transparent")
         form.pack(padx=24, pady=20)
@@ -189,14 +198,12 @@ class MovimientoDialog(DialogoBase):
             justify="left",
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
 
-        ctk.CTkLabel(form, text="Cantidad *", anchor="w").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=6)
+        ctk.CTkLabel(form, text=etiqueta_cantidad, anchor="w").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=6)
         self.entrada_cantidad = ctk.CTkEntry(form, width=240)
         self.entrada_cantidad.grid(row=1, column=1, pady=6)
 
         ctk.CTkLabel(form, text="Nota", anchor="w").grid(row=2, column=0, sticky="w", padx=(0, 12), pady=6)
-        self.entrada_nota = ctk.CTkEntry(
-            form, width=240, placeholder_text="compra" if tipo == "entrada" else "venta"
-        )
+        self.entrada_nota = ctk.CTkEntry(form, width=240, placeholder_text=ejemplo_nota)
         self.entrada_nota.grid(row=2, column=1, pady=6)
 
         self.botones(3, form)
@@ -204,15 +211,66 @@ class MovimientoDialog(DialogoBase):
 
     def guardar(self):
         try:
-            cantidad = a_entero(self.entrada_cantidad.get(), "La cantidad")
+            texto = self.entrada_cantidad.get()
+            if self.tipo == "ajuste" and not texto.strip():
+                # a_entero lee vacío como 0, y aquí eso borraría todo el stock
+                raise InventarioError("Escribe el stock contado (0 si no queda ninguno).")
+            cantidad = a_entero(texto, "La cantidad")
             nota = self.entrada_nota.get()
-            if self.tipo == "entrada":
-                self.service.registrar_entrada(self.producto.id, cantidad, nota)
+            if self.tipo == "ajuste":
+                if self.service.ajustar_stock(self.producto.id_guardado, cantidad, nota) is None:
+                    messagebox.showinfo(
+                        "Sin cambios", "El stock contado coincide con el registrado.", parent=self
+                    )
+            elif self.tipo == "entrada":
+                self.service.registrar_entrada(self.producto.id_guardado, cantidad, nota)
             else:
-                self.service.registrar_salida(self.producto.id, cantidad, nota)
+                self.service.registrar_salida(self.producto.id_guardado, cantidad, nota)
         except InventarioError as e:
             self.mostrar_error(e)
             return
+        self.destroy()
+
+
+# ----------------------------------------------------------------------
+# Historial de un producto
+# ----------------------------------------------------------------------
+class HistorialDialog(DialogoBase):
+    def __init__(self, master, service: InventarioService, producto: Producto):
+        super().__init__(master, f"Historial de {producto.sku}")
+
+        cuerpo = ctk.CTkFrame(self, fg_color="transparent")
+        cuerpo.pack(padx=24, pady=20)
+        movimientos = service.historial(producto.id)
+        ctk.CTkLabel(
+            cuerpo,
+            text=f"{producto.sku} · {producto.nombre}\n"
+            f"Stock actual: {producto.stock}   ·   Movimientos: {len(movimientos)}",
+            font=ctk.CTkFont(weight="bold"),
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
+        columnas = [
+            ("fecha", "Fecha", 150, "w"),
+            ("tipo", "Tipo", 110, "center"),
+            ("cantidad", "Cantidad", 110, "center"),
+            ("nota", "Nota", 280, "w"),
+        ]
+        contenedor, self.tabla = crear_tabla(
+            cuerpo, columnas, columna_flexible="nota", numericas=["cantidad"]
+        )
+        contenedor.pack(fill="both", expand=True)
+        colorear_movimientos(self.tabla)
+        for m in movimientos:
+            self.tabla.insert(
+                "", "end", values=(m.fecha_corta, texto_tipo(m), m.cantidad, m.nota or ""), tags=(m.tipo,)
+            )
+        ctk.CTkButton(cuerpo, text="Cerrar", width=100, fg_color="gray", command=self.destroy).pack(
+            anchor="e", pady=(12, 0)
+        )
+
+    def guardar(self):
+        """No hay nada que guardar: la tecla Enter cierra la ventana."""
         self.destroy()
 
 
@@ -228,7 +286,7 @@ class CategoriasDialog(DialogoBase):
         cuerpo.pack(padx=24, pady=20)
 
         columnas = [("nombre", "Categoría", 270, "w"), ("productos", "Productos", 110, "center")]
-        contenedor, self.tabla = crear_tabla(cuerpo, columnas, columna_flexible="nombre")
+        contenedor, self.tabla = crear_tabla(cuerpo, columnas, columna_flexible="nombre", numericas=["productos"])
         contenedor.pack(fill="both", expand=True)
         self.tabla.bind("<<TreeviewSelect>>", lambda _e: self._al_seleccionar())
 
@@ -250,10 +308,11 @@ class CategoriasDialog(DialogoBase):
         self.after(200, self.entrada_nombre.focus_set)
 
     def _recargar(self):
-        self.categorias = {c.id: c.nombre for c in self.service.listar_categorias()}
+        self.categorias = {c.id_guardado: c.nombre for c in self.service.listar_categorias()}
         self.tabla.delete(*self.tabla.get_children())
         for id_, nombre in self.categorias.items():
             self.tabla.insert("", "end", iid=str(id_), values=(nombre, self._cantidad_productos(id_)))
+        self.tabla.reordenar()
         self.entrada_nombre.delete(0, "end")
 
     def _cantidad_productos(self, categoria_id: int) -> int:

@@ -9,6 +9,7 @@ import csv
 import math
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +19,7 @@ from app.database import DB_PATH
 from app.repository import InventarioRepository
 
 CARPETA_RESPALDOS = DB_PATH.parent / "respaldos"
+NOTA_AJUSTE = "Ajuste por conteo"
 
 
 class InventarioError(Exception):
@@ -32,6 +34,22 @@ class Resumen:
     total_unidades: int
     valor_total: float
     productos_stock_bajo: int
+
+
+@dataclass(frozen=True)
+class FiltroMovimientos:
+    """Qué movimientos mostrar. None = sin filtrar. Las fechas están incluidas."""
+
+    tipo: Optional[str] = None
+    desde: Optional[date] = None
+    hasta: Optional[date] = None
+
+    def __post_init__(self):
+        if self.desde and self.hasta and self.desde > self.hasta:
+            raise InventarioError("La fecha 'desde' no puede ser posterior a la fecha 'hasta'.")
+
+
+SIN_FILTRO = FiltroMovimientos()
 
 
 @dataclass
@@ -124,7 +142,7 @@ class InventarioService:
 
         producto = self.repo.crear_producto(producto)
         if stock_inicial > 0:
-            self.registrar_entrada(producto.id, stock_inicial, "Stock inicial")
+            self.registrar_entrada(producto.id_guardado, stock_inicial, "Stock inicial")
             producto.stock = stock_inicial
         return producto
 
@@ -166,6 +184,22 @@ class InventarioService:
     def registrar_salida(self, producto_id: int, cantidad: int, nota: str = "") -> Movimiento:
         return self._registrar_movimiento(producto_id, "salida", cantidad, nota)
 
+    def ajustar_stock(self, producto_id: int, stock_real: int, nota: str = "") -> Optional[Movimiento]:
+        """Deja el stock igual a lo contado, registrando la diferencia como
+        entrada o salida. Devuelve None si el stock ya coincidía."""
+        producto = self.obtener_producto(producto_id)
+        _validar_entero(stock_real, "El stock contado", minimo=0)
+        diferencia = stock_real - producto.stock
+        if diferencia == 0:
+            return None
+        nota = (nota or "").strip()
+        return self._registrar_movimiento(
+            producto_id,
+            "entrada" if diferencia > 0 else "salida",
+            abs(diferencia),
+            f"{NOTA_AJUSTE}: {nota}" if nota else NOTA_AJUSTE,
+        )
+
     def historial(self, producto_id: Optional[int] = None) -> list[Movimiento]:
         return self.repo.listar_movimientos(producto_id)
 
@@ -187,10 +221,14 @@ class InventarioService:
             productos_stock_bajo=sum(p.stock_bajo for p in productos),
         )
 
-    def historial_detallado(self, limite: Optional[int] = None) -> list[tuple[Movimiento, Producto]]:
+    def historial_detallado(
+        self, limite: Optional[int] = None, filtro: FiltroMovimientos = SIN_FILTRO
+    ) -> list[tuple[Movimiento, Producto]]:
         """Movimientos (del más reciente al más antiguo) junto a su producto."""
         productos = {p.id: p for p in self.repo.listar_productos()}
-        movimientos = self.repo.listar_movimientos()[:limite]
+        movimientos = self.repo.listar_movimientos(
+            tipo=filtro.tipo, desde=filtro.desde, hasta=filtro.hasta
+        )[:limite]
         return [(m, productos[m.producto_id]) for m in movimientos]
 
     # ------------------------------------------------------------------
@@ -217,11 +255,13 @@ class InventarioService:
         self._escribir_csv(ruta, encabezado, filas)
         return len(filas)
 
-    def exportar_movimientos_csv(self, ruta: str | Path) -> int:
+    def exportar_movimientos_csv(
+        self, ruta: str | Path, filtro: FiltroMovimientos = SIN_FILTRO
+    ) -> int:
         """Guarda el historial de movimientos en un CSV. Devuelve cuántas filas escribió."""
         filas = [
             [m.fecha, p.sku, p.nombre, m.tipo, m.cantidad, m.nota or ""]
-            for m, p in self.historial_detallado()
+            for m, p in self.historial_detallado(filtro=filtro)
         ]
         encabezado = ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Nota"]
         self._escribir_csv(ruta, encabezado, filas)

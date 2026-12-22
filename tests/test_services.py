@@ -1,8 +1,10 @@
 """Tests del servicio: comprueban las reglas de negocio del inventario."""
 
+from datetime import date
+
 import pytest
 
-from app.services import InventarioError
+from app.services import FiltroMovimientos, InventarioError
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +179,79 @@ def test_valor_total_inventario(service):
     service.crear_producto("B", "Clavos", precio=50, stock_inicial=10)
 
     assert service.valor_total_inventario() == 3 * 1000 + 10 * 50
+
+
+@pytest.mark.parametrize(
+    "contado, tipo, cantidad", [(12, "entrada", 2), (7, "salida", 3), (0, "salida", 10)]
+)
+def test_ajustar_stock_registra_la_diferencia(service, contado, tipo, cantidad):
+    p = service.crear_producto("A", "Martillo", stock_inicial=10)
+
+    m = service.ajustar_stock(p.id, contado, " mensual ")
+
+    assert (m.tipo, m.cantidad, m.nota) == (tipo, cantidad, "Ajuste por conteo: mensual")
+    assert service.obtener_producto(p.id).stock == contado
+
+
+def test_ajustar_stock_sin_diferencia_no_registra_nada(service):
+    p = service.crear_producto("A", "Martillo", stock_inicial=10)
+
+    assert service.ajustar_stock(p.id, 10) is None
+    assert len(service.historial(p.id)) == 1
+
+
+@pytest.mark.parametrize("contado", [-1, 2.5, None])
+def test_ajustar_stock_rechaza_valores_invalidos(service, contado):
+    p = service.crear_producto("A", "Martillo", stock_inicial=10)
+
+    with pytest.raises(InventarioError, match="contado"):
+        service.ajustar_stock(p.id, contado)
+
+
+@pytest.fixture
+def con_fechas(service, conn):
+    """Un movimiento por día: entrada el 1, salida el 2 (último minuto) y entrada el 3."""
+    p = service.crear_producto("A", "Martillo")
+    for tipo, cantidad, fecha in [
+        ("entrada", 5, "2026-01-01 00:00:00"),
+        ("salida", 2, "2026-01-02 23:59:59"),
+        ("entrada", 1, "2026-01-03 10:00:00"),
+    ]:
+        conn.execute(
+            "INSERT INTO movimientos (producto_id, tipo, cantidad, fecha) VALUES (?, ?, ?, ?)",
+            (p.id, tipo, cantidad, fecha),
+        )
+    conn.commit()
+    return service
+
+
+@pytest.mark.parametrize(
+    "filtro, cantidades",
+    [
+        ({}, [1, 2, 5]),
+        ({"tipo": "entrada"}, [1, 5]),
+        ({"desde": date(2026, 1, 2)}, [1, 2]),
+        ({"hasta": date(2026, 1, 2)}, [2, 5]),
+        ({"desde": date(2026, 1, 2), "hasta": date(2026, 1, 2)}, [2]),
+        ({"tipo": "salida", "desde": date(2026, 1, 3)}, []),
+    ],
+)
+def test_filtrar_movimientos(con_fechas, tmp_path, filtro, cantidades):
+    filtro = FiltroMovimientos(**filtro)
+
+    assert [m.cantidad for m, _ in con_fechas.historial_detallado(filtro=filtro)] == cantidades
+    assert con_fechas.exportar_movimientos_csv(tmp_path / "m.csv", filtro) == len(cantidades)
+
+
+def test_el_limite_se_aplica_despues_de_filtrar(con_fechas):
+    movimientos = con_fechas.historial_detallado(1, FiltroMovimientos(tipo="salida"))
+
+    assert [m.cantidad for m, _ in movimientos] == [2]
+
+
+def test_filtro_rechaza_fechas_al_reves():
+    with pytest.raises(InventarioError, match="desde"):
+        FiltroMovimientos(desde=date(2026, 1, 2), hasta=date(2026, 1, 1))
 
 
 def test_renombrar_categoria(service):

@@ -5,7 +5,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 from app.services import ImportacionError, InventarioError, InventarioService
-from app.ui.dialogs import CategoriasDialog, MovimientoDialog, ProductoDialog
+from app.ui.dialogs import CategoriasDialog, HistorialDialog, MovimientoDialog, ProductoDialog
 from app.ui.tabla import crear_tabla, formatear_precio
 
 TODAS = "Todas las categorías"
@@ -41,7 +41,7 @@ class ProductsView(ctk.CTkFrame):
         barra = ctk.CTkFrame(self, fg_color="transparent")
         barra.pack(fill="x", pady=(0, 10))
 
-        self.entrada_buscar = ctk.CTkEntry(barra, width=280, placeholder_text="🔍 Buscar por nombre o SKU")
+        self.entrada_buscar = ctk.CTkEntry(barra, width=220, placeholder_text="🔍 Buscar por nombre o SKU")
         self.entrada_buscar.pack(side="left")
         self.entrada_buscar.bind("<KeyRelease>", lambda _e: self.refrescar())
 
@@ -65,7 +65,9 @@ class ProductsView(ctk.CTkFrame):
             )
 
     def _crear_tabla(self):
-        contenedor, self.tabla = crear_tabla(self, COLUMNAS, columna_flexible="nombre")
+        contenedor, self.tabla = crear_tabla(
+            self, COLUMNAS, columna_flexible="nombre", numericas=["precio", "stock", "minimo"]
+        )
         contenedor.pack(fill="both", expand=True)
         self.tabla.bind("<Double-1>", lambda _e: self.editar())
 
@@ -76,6 +78,12 @@ class ProductsView(ctk.CTkFrame):
         ctk.CTkButton(barra, text="Categorías", width=110, command=self.gestionar_categorias).pack(
             side="right", padx=(0, 8)
         )
+        ctk.CTkButton(
+            barra, text="Ajustar stock", width=110, command=lambda: self.movimiento("ajuste")
+        ).pack(side="right", padx=(0, 8))
+        ctk.CTkButton(barra, text="Historial", width=90, command=self.ver_historial).pack(
+            side="right", padx=(0, 8)
+        )
         self.etiqueta_resumen = ctk.CTkLabel(barra, text="", anchor="w")
         self.etiqueta_resumen.pack(side="left")
 
@@ -84,7 +92,7 @@ class ProductsView(ctk.CTkFrame):
     # ------------------------------------------------------------------
     def recargar(self):
         """Vuelve a leer las categorías y los productos."""
-        self.categorias = {c.nombre: c.id for c in self.service.listar_categorias()}
+        self.categorias = {c.nombre: c.id_guardado for c in self.service.listar_categorias()}
         actual = self.menu_categoria.get()
         self.menu_categoria.configure(values=[TODAS, *self.categorias])
         if actual not in self.categorias:
@@ -95,7 +103,7 @@ class ProductsView(ctk.CTkFrame):
         """Vuelve a llenar la tabla según la búsqueda y la categoría elegida."""
         categoria_id = self.categorias.get(self.menu_categoria.get())
         productos = self.service.buscar_productos(self.entrada_buscar.get(), categoria_id)
-        nombres_categoria = {i: n for n, i in self.categorias.items()}
+        nombres_categoria: dict[int | None, str] = {i: n for n, i in self.categorias.items()}
 
         seleccion = self.tabla.selection()
         self.tabla.delete(*self.tabla.get_children())
@@ -115,6 +123,7 @@ class ProductsView(ctk.CTkFrame):
                 ),
                 tags=("alerta",) if p.stock_bajo else (),
             )
+        self.tabla.reordenar()
         # Mantener seleccionado el producto que estaba elegido
         if seleccion and self.tabla.exists(seleccion[0]):
             self.tabla.selection_set(seleccion[0])
@@ -153,6 +162,11 @@ class ProductsView(ctk.CTkFrame):
         producto = self._producto_seleccionado()
         if producto:
             self._abrir(MovimientoDialog(self, self.service, producto, tipo))
+
+    def ver_historial(self):
+        producto = self._producto_seleccionado()
+        if producto:
+            self._abrir(HistorialDialog(self, self.service, producto))
 
     def gestionar_categorias(self):
         self._abrir(CategoriasDialog(self, self.service))
@@ -199,7 +213,7 @@ class ProductsView(ctk.CTkFrame):
         if not confirmar:
             return
         try:
-            self.service.eliminar_producto(producto.id)
+            self.service.eliminar_producto(producto.id_guardado)
         except InventarioError as e:
             messagebox.showerror("Error", str(e))
         self.recargar()

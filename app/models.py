@@ -6,8 +6,21 @@ from typing import Optional
 TIPOS_MOVIMIENTO = ("entrada", "salida")
 
 
+class Guardable:
+    """Lo comparten los modelos cuyo id lo asigna la base de datos al guardarlos."""
+
+    id: Optional[int]
+
+    @property
+    def id_guardado(self) -> int:
+        """El id, garantizando que existe: falla si el objeto aún no se guardó."""
+        if self.id is None:
+            raise ValueError("El objeto no tiene id: guárdalo primero.")
+        return self.id
+
+
 @dataclass
-class Categoria:
+class Categoria(Guardable):
     nombre: str
     id: Optional[int] = None
 
@@ -18,7 +31,7 @@ class Categoria:
 
 
 @dataclass
-class Producto:
+class Producto(Guardable):
     sku: str
     nombre: str
     precio: float = 0.0
@@ -51,6 +64,11 @@ class Movimiento:
     nota: Optional[str] = None
     fecha: Optional[str] = None
     id: Optional[int] = None
+
+    @property
+    def fecha_corta(self) -> str:
+        """Fecha sin segundos, para mostrar en las tablas."""
+        return (self.fecha or "")[:16]
 
     def __post_init__(self):
         """Valida los datos apenas se crea el objeto."""

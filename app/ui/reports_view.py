@@ -1,14 +1,15 @@
 """Pestaña de reportes: resumen, stock bajo, historial y exportar a CSV."""
 
-from datetime import date
+from datetime import date, datetime
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from app.services import InventarioError, InventarioService
-from app.ui.tabla import crear_tabla, formatear_precio
+from app.services import SIN_FILTRO, FiltroMovimientos, InventarioError, InventarioService
+from app.ui.tabla import colorear_movimientos, crear_tabla, formatear_precio, texto_tipo
 
 LIMITE_HISTORIAL = 200
+TIPOS = {"Todos": None, "Entradas": "entrada", "Salidas": "salida"}
 
 COLUMNAS_STOCK_BAJO = [
     ("sku", "SKU", 85, "w"),
@@ -27,14 +28,28 @@ COLUMNAS_HISTORIAL = [
 ]
 
 
+def a_fecha(texto: str) -> date | None:
+    """Acepta 2026-01-31, 31-01-2026 y 31/01/2026. Vacío = None."""
+    texto = texto.strip()
+    if not texto:
+        return None
+    for formato in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(texto, formato).date()
+        except ValueError:
+            continue
+    raise InventarioError(f"La fecha '{texto}' no es válida. Ejemplo: 2026-01-31.")
+
+
 class ReportsView(ctk.CTkFrame):
     def __init__(self, master, service: InventarioService):
         super().__init__(master, fg_color="transparent")
         self.service = service
+        self.filtro = SIN_FILTRO
 
         self._crear_tarjetas()
+        self._crear_botones_exportar()  # antes que las tablas, para que no los tapen si falta espacio
         self._crear_tablas()
-        self._crear_botones_exportar()
         self.recargar()
 
     # ------------------------------------------------------------------
@@ -67,7 +82,7 @@ class ReportsView(ctk.CTkFrame):
         zona.pack(fill="both", expand=True)
         zona.grid_columnconfigure(0, weight=2, uniform="tablas")
         zona.grid_columnconfigure(1, weight=3, uniform="tablas")
-        zona.grid_rowconfigure(1, weight=1)
+        zona.grid_rowconfigure(2, weight=1)
 
         titulo = ctk.CTkFont(size=15, weight="bold")
         ctk.CTkLabel(zona, text="⚠ Productos con stock bajo", font=titulo).grid(
@@ -77,17 +92,39 @@ class ReportsView(ctk.CTkFrame):
             row=0, column=1, sticky="w", padx=(12, 0), pady=(0, 6)
         )
 
-        contenedor, self.tabla_bajo = crear_tabla(zona, COLUMNAS_STOCK_BAJO, columna_flexible="nombre")
-        contenedor.grid(row=1, column=0, sticky="nsew")
+        contenedor, self.tabla_bajo = crear_tabla(
+            zona, COLUMNAS_STOCK_BAJO, columna_flexible="nombre", numericas=["stock", "minimo", "faltan"]
+        )
+        contenedor.grid(row=1, column=0, rowspan=2, sticky="nsew")
 
-        contenedor, self.tabla_historial = crear_tabla(zona, COLUMNAS_HISTORIAL, columna_flexible="producto")
-        contenedor.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
-        self.tabla_historial.tag_configure("entrada", foreground="#4caf50")
-        self.tabla_historial.tag_configure("salida", foreground="#ffa726")
+        self._crear_filtros(zona).grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=(0, 6))
+
+        contenedor, self.tabla_historial = crear_tabla(
+            zona, COLUMNAS_HISTORIAL, columna_flexible="producto", numericas=["cantidad"]
+        )
+        contenedor.grid(row=2, column=1, sticky="nsew", padx=(12, 0))
+        colorear_movimientos(self.tabla_historial)
+
+    def _crear_filtros(self, master) -> ctk.CTkFrame:
+        barra = ctk.CTkFrame(master, fg_color="transparent")
+        self.menu_tipo = ctk.CTkOptionMenu(
+            barra, width=105, values=list(TIPOS), command=lambda _v: self.filtrar()
+        )
+        self.menu_tipo.pack(side="left")
+        self.entrada_desde = ctk.CTkEntry(barra, width=145, placeholder_text="Desde AAAA-MM-DD")
+        self.entrada_hasta = ctk.CTkEntry(barra, width=145, placeholder_text="Hasta AAAA-MM-DD")
+        for entrada in (self.entrada_desde, self.entrada_hasta):
+            entrada.pack(side="left", padx=(6, 0))
+            entrada.bind("<Return>", lambda _e: self.filtrar())
+        ctk.CTkButton(barra, text="Filtrar", width=60, command=self.filtrar).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(
+            barra, text="Limpiar", width=60, fg_color="gray", command=self.limpiar_filtros
+        ).pack(side="left", padx=(6, 0))
+        return barra
 
     def _crear_botones_exportar(self):
         barra = ctk.CTkFrame(self, fg_color="transparent")
-        barra.pack(fill="x", pady=(12, 0))
+        barra.pack(side="bottom", fill="x", pady=(12, 0))
         ctk.CTkButton(
             barra, text="⬇ Exportar movimientos (CSV)", command=self.exportar_movimientos
         ).pack(side="right")
@@ -113,15 +150,36 @@ class ReportsView(ctk.CTkFrame):
                 values=(p.sku, p.nombre, p.stock, p.stock_minimo, faltan if faltan > 0 else "—"),
                 tags=("alerta",),
             )
+        self.tabla_bajo.reordenar()
+        self._recargar_historial()
 
+    def _recargar_historial(self):
         self.tabla_historial.delete(*self.tabla_historial.get_children())
-        for m, p in self.service.historial_detallado(limite=LIMITE_HISTORIAL):
-            tipo = "▲ Entrada" if m.tipo == "entrada" else "▼ Salida"
+        for m, p in self.service.historial_detallado(LIMITE_HISTORIAL, self.filtro):
             self.tabla_historial.insert(
                 "", "end",
-                values=(m.fecha[:16], p.nombre, tipo, m.cantidad, m.nota or ""),  # fecha sin segundos
+                values=(m.fecha_corta, p.nombre, texto_tipo(m), m.cantidad, m.nota or ""),
                 tags=(m.tipo,),
             )
+        self.tabla_historial.reordenar()
+
+    def filtrar(self):
+        try:
+            self.filtro = FiltroMovimientos(
+                tipo=TIPOS[self.menu_tipo.get()],
+                desde=a_fecha(self.entrada_desde.get()),
+                hasta=a_fecha(self.entrada_hasta.get()),
+            )
+        except InventarioError as e:
+            messagebox.showerror("Revisa las fechas", str(e))
+            return
+        self._recargar_historial()
+
+    def limpiar_filtros(self):
+        self.menu_tipo.set("Todos")
+        self.entrada_desde.delete(0, "end")
+        self.entrada_hasta.delete(0, "end")
+        self.filtrar()
 
     # ------------------------------------------------------------------
     # Exportar
@@ -130,7 +188,12 @@ class ReportsView(ctk.CTkFrame):
         self._exportar("inventario", self.service.exportar_inventario_csv)
 
     def exportar_movimientos(self):
-        self._exportar("movimientos", self.service.exportar_movimientos_csv)
+        """Exporta los movimientos del filtro aplicado (todos, no solo los visibles)."""
+        filtro = self.filtro
+        self._exportar(
+            "movimientos" if filtro == SIN_FILTRO else "movimientos_filtrados",
+            lambda ruta: self.service.exportar_movimientos_csv(ruta, filtro),
+        )
 
     def _exportar(self, nombre: str, funcion_exportar):
         ruta = filedialog.asksaveasfilename(
