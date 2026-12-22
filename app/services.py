@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import backup, importador
-from app.models import Categoria, Movimiento, Producto
+from app.models import Categoria, Ganancia, Movimiento, Producto
 from app.database import DB_PATH
 from app.repository import InventarioRepository
 
@@ -67,11 +67,23 @@ class ImportacionError(InventarioError):
         super().__init__("\n".join(errores))
 
 
-def _numero_csv(valor: float) -> str:
-    """Formato que Excel en español entiende: 4990 -> '4990' | 1234.5 -> '1234,5'."""
+def _numero_csv(valor: Optional[float]) -> str:
+    """Formato que Excel en español entiende: 4990 -> '4990' | 1234.5 -> '1234,5' | None -> ''."""
+    if valor is None:
+        return ""
     if float(valor).is_integer():
         return str(int(valor))
     return str(valor).replace(".", ",")
+
+
+def _validar_dinero(valor, campo: str) -> None:
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, (int, float))
+        or not math.isfinite(valor)  # descarta nan e inf
+        or valor < 0
+    ):
+        raise InventarioError(f"{campo} debe ser un número mayor o igual a 0.")
 
 
 def _validar_entero(valor, campo: str, minimo: int) -> None:
@@ -123,6 +135,7 @@ class InventarioService:
         stock_inicial: int = 0,
         stock_minimo: int = 0,
         categoria_id: Optional[int] = None,
+        costo: Optional[float] = None,
     ) -> Producto:
         """Crea un producto. Si trae stock inicial, se registra como una
         'entrada' para que quede en el historial."""
@@ -133,6 +146,7 @@ class InventarioService:
             stock=0,
             stock_minimo=stock_minimo,
             categoria_id=categoria_id,
+            costo=costo,
         )
         self._normalizar_y_validar(producto)
         _validar_entero(stock_inicial, "El stock inicial", minimo=0)
@@ -178,11 +192,17 @@ class InventarioService:
     # ------------------------------------------------------------------
     # Movimientos de stock
     # ------------------------------------------------------------------
-    def registrar_entrada(self, producto_id: int, cantidad: int, nota: str = "") -> Movimiento:
-        return self._registrar_movimiento(producto_id, "entrada", cantidad, nota)
+    def registrar_entrada(
+        self, producto_id: int, cantidad: int, nota: str = "", costo: Optional[float] = None
+    ) -> Movimiento:
+        """Suma stock. Si se indica el costo por unidad, actualiza el costo promedio."""
+        return self._registrar_movimiento(producto_id, "entrada", cantidad, nota, costo=costo)
 
-    def registrar_salida(self, producto_id: int, cantidad: int, nota: str = "") -> Movimiento:
-        return self._registrar_movimiento(producto_id, "salida", cantidad, nota)
+    def registrar_salida(
+        self, producto_id: int, cantidad: int, nota: str = "", precio: Optional[float] = None
+    ) -> Movimiento:
+        """Resta stock. Con precio por unidad es una venta; sin precio, una merma o uso interno."""
+        return self._registrar_movimiento(producto_id, "salida", cantidad, nota, precio=precio)
 
     def ajustar_stock(self, producto_id: int, stock_real: int, nota: str = "") -> Optional[Movimiento]:
         """Deja el stock igual a lo contado, registrando la diferencia como
@@ -231,6 +251,21 @@ class InventarioService:
         )[:limite]
         return [(m, productos[m.producto_id]) for m in movimientos]
 
+    def ganancias(
+        self, desde: Optional[date] = None, hasta: Optional[date] = None
+    ) -> tuple[Ganancia, list[Ganancia]]:
+        """Devuelve (total, detalle por producto) de las ventas del período."""
+        FiltroMovimientos(desde=desde, hasta=hasta)  # valida el orden de las fechas
+        detalle = self.repo.ganancias_por_producto(desde, hasta)
+        total = Ganancia(
+            unidades=sum(g.unidades for g in detalle),
+            ventas=sum(g.ventas for g in detalle),
+            unidades_sin_costo=sum(g.unidades_sin_costo for g in detalle),
+            ventas_con_costo=sum(g.ventas_con_costo for g in detalle),
+            costo=sum(g.costo for g in detalle),
+        )
+        return total, detalle
+
     # ------------------------------------------------------------------
     # Exportar a CSV (se abre directo en Excel)
     # ------------------------------------------------------------------
@@ -244,6 +279,7 @@ class InventarioService:
                 p.nombre,
                 categorias.get(p.categoria_id, ""),
                 _numero_csv(p.precio),
+                _numero_csv(p.costo),
                 p.stock,
                 p.stock_minimo,
                 _numero_csv(p.valor_total),
@@ -251,7 +287,7 @@ class InventarioService:
             ]
             for p in productos
         ]
-        encabezado = ["SKU", "Nombre", "Categoría", "Precio", "Stock", "Stock mínimo", "Valor total", "Estado"]
+        encabezado = ["SKU", "Nombre", "Categoría", "Precio", "Costo", "Stock", "Stock mínimo", "Valor total", "Estado"]
         self._escribir_csv(ruta, encabezado, filas)
         return len(filas)
 
@@ -260,10 +296,19 @@ class InventarioService:
     ) -> int:
         """Guarda el historial de movimientos en un CSV. Devuelve cuántas filas escribió."""
         filas = [
-            [m.fecha, p.sku, p.nombre, m.tipo, m.cantidad, m.nota or ""]
+            [
+                m.fecha,
+                p.sku,
+                p.nombre,
+                m.tipo,
+                m.cantidad,
+                _numero_csv(m.costo_unitario),
+                _numero_csv(m.precio_unitario),
+                m.nota or "",
+            ]
             for m, p in self.historial_detallado(filtro=filtro)
         ]
-        encabezado = ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Nota"]
+        encabezado = ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Costo unitario", "Precio de venta", "Nota"]
         self._escribir_csv(ruta, encabezado, filas)
         return len(filas)
 
@@ -326,6 +371,7 @@ class InventarioService:
             sku=importador.leer_sku(datos.get("sku", "")),
             nombre=datos.get("nombre", ""),
             precio=importador.leer_precio(datos.get("precio", "")),
+            costo=importador.leer_precio(datos["costo"], "el costo") if datos.get("costo") else None,
             stock=importador.leer_entero(datos.get("stock", ""), "el stock"),
             stock_minimo=importador.leer_entero(datos.get("stock_minimo", ""), "el stock mínimo"),
         )
@@ -359,10 +405,20 @@ class InventarioService:
     # Ayudantes internos (el _ indica que son de uso interno)
     # ------------------------------------------------------------------
     def _registrar_movimiento(
-        self, producto_id: int, tipo: str, cantidad: int, nota: str
+        self,
+        producto_id: int,
+        tipo: str,
+        cantidad: int,
+        nota: str,
+        costo: Optional[float] = None,
+        precio: Optional[float] = None,
     ) -> Movimiento:
         producto = self.obtener_producto(producto_id)
         _validar_entero(cantidad, "La cantidad", minimo=1)
+        if costo is not None:
+            _validar_dinero(costo, "El costo")
+        if precio is not None:
+            _validar_dinero(precio, "El precio de venta")
 
         if tipo == "salida" and cantidad > producto.stock:
             raise InventarioError(
@@ -376,8 +432,21 @@ class InventarioService:
             tipo=tipo,
             cantidad=cantidad,
             nota=(nota or "").strip() or None,
+            costo_unitario=producto.costo if costo is None else costo,
+            precio_unitario=precio,
         )
-        return self.repo.registrar_movimiento(movimiento, nuevo_stock)
+        nuevo_costo = self._costo_promedio(producto, cantidad, costo)
+        return self.repo.registrar_movimiento(movimiento, nuevo_stock, nuevo_costo)
+
+    @staticmethod
+    def _costo_promedio(producto: Producto, cantidad: int, costo: Optional[float]) -> Optional[float]:
+        """Promedio ponderado: 10 unidades a $100 más 10 a $200 dan $150 por unidad."""
+        if costo is None:
+            return producto.costo
+        if producto.costo is None:
+            return costo
+        total = producto.stock * producto.costo + cantidad * costo
+        return round(total / (producto.stock + cantidad), 2)
 
     def _normalizar_y_validar(self, producto: Producto) -> None:
         """Limpia los textos y revisa que los datos tengan sentido."""
@@ -388,13 +457,9 @@ class InventarioService:
             raise InventarioError("El SKU no puede estar vacío.")
         if not producto.nombre:
             raise InventarioError("El nombre no puede estar vacío.")
-        if (
-            isinstance(producto.precio, bool)
-            or not isinstance(producto.precio, (int, float))
-            or not math.isfinite(producto.precio)  # descarta nan e inf
-            or producto.precio < 0
-        ):
-            raise InventarioError("El precio debe ser un número mayor o igual a 0.")
+        _validar_dinero(producto.precio, "El precio")
+        if producto.costo is not None:
+            _validar_dinero(producto.costo, "El costo")
         _validar_entero(producto.stock_minimo, "El stock mínimo", minimo=0)
 
         if producto.categoria_id is not None:

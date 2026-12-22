@@ -24,6 +24,11 @@ def formatear_precio(valor: float) -> str:
     return "$" + texto.translate(str.maketrans(",.", ".,"))
 
 
+def formatear_porcentaje(valor: float) -> str:
+    """35.25 -> 35,2%"""
+    return f"{valor:.1f}%".replace(".", ",")
+
+
 def color_alerta() -> str:
     """Rojo para filas con problemas, legible en modo claro y oscuro."""
     return "#ff6b6b" if ctk.get_appearance_mode() == "Dark" else "#c62828"
@@ -72,9 +77,9 @@ def _clave_texto(texto: str) -> str:
 
 
 def _clave_numero(texto: str) -> float:
-    """'$1.234,50' -> 1234.5 | '—' (sin valor) -> 0"""
+    """'$1.234,50' -> 1234.5 | '35,2%' -> 35.2 | '—' (sin valor) -> 0"""
     try:
-        return float(texto.replace("$", "").replace(".", "").replace(",", "."))
+        return float(texto.replace("$", "").replace("%", "").replace(".", "").replace(",", "."))
     except ValueError:
         return 0.0
 

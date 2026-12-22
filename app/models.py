@@ -38,6 +38,7 @@ class Producto(Guardable):
     stock: int = 0
     stock_minimo: int = 0
     categoria_id: Optional[int] = None
+    costo: Optional[float] = None  # costo promedio por unidad; None = no se conoce
     id: Optional[int] = None
 
     @property
@@ -63,6 +64,8 @@ class Movimiento:
     cantidad: int
     nota: Optional[str] = None
     fecha: Optional[str] = None
+    costo_unitario: Optional[float] = None  # lo que costó cada unidad
+    precio_unitario: Optional[float] = None  # solo en ventas: a cuánto se vendió
     id: Optional[int] = None
 
     @property
@@ -80,4 +83,39 @@ class Movimiento:
     @classmethod
     def from_row(cls, row):
         """Crea un Movimiento a partir de una fila de SQLite."""
+        return cls(**dict(row))
+
+
+@dataclass
+class Ganancia:
+    """Ventas de un producto (o de todos) en un período.
+
+    Las unidades vendidas sin costo conocido suman en `ventas`, pero no entran
+    en la ganancia ni en el margen: contarlas daría una ganancia inflada.
+    """
+
+    sku: str = ""
+    nombre: str = ""
+    unidades: int = 0
+    ventas: float = 0.0
+    unidades_sin_costo: int = 0
+    ventas_con_costo: float = 0.0
+    costo: float = 0.0
+
+    @property
+    def ganancia(self) -> Optional[float]:
+        """None si no se conoce el costo de ninguna unidad vendida."""
+        if self.unidades == self.unidades_sin_costo:
+            return None
+        return self.ventas_con_costo - self.costo
+
+    @property
+    def margen(self) -> Optional[float]:
+        """Porcentaje de la venta que es ganancia."""
+        if self.ganancia is None or self.ventas_con_costo == 0:
+            return None
+        return self.ganancia / self.ventas_con_costo * 100
+
+    @classmethod
+    def from_row(cls, row):
         return cls(**dict(row))

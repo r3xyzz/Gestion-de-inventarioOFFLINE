@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Optional
 
-from app.models import Categoria, Movimiento, Producto
+from app.models import Categoria, Ganancia, Movimiento, Producto
 
 
 class InventarioRepository:
@@ -52,8 +52,8 @@ class InventarioRepository:
         with self.conn:
             cur = self.conn.execute(
                 """
-                INSERT INTO productos (sku, nombre, categoria_id, precio, stock, stock_minimo)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO productos (sku, nombre, categoria_id, precio, stock, stock_minimo, costo)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     producto.sku,
@@ -62,6 +62,7 @@ class InventarioRepository:
                     producto.precio,
                     producto.stock,
                     producto.stock_minimo,
+                    producto.costo,
                 ),
             )
         producto.id = cur.lastrowid
@@ -86,8 +87,8 @@ class InventarioRepository:
                         categorias[categoria.lower()] = categoria_id
                 producto_id = self.conn.execute(
                     """
-                    INSERT INTO productos (sku, nombre, categoria_id, precio, stock, stock_minimo)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO productos (sku, nombre, categoria_id, precio, stock, stock_minimo, costo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         producto.sku,
@@ -96,12 +97,14 @@ class InventarioRepository:
                         producto.precio,
                         producto.stock,
                         producto.stock_minimo,
+                        producto.costo,
                     ),
                 ).lastrowid
                 if producto.stock > 0:
                     self.conn.execute(
-                        "INSERT INTO movimientos (producto_id, tipo, cantidad, nota) VALUES (?, ?, ?, ?)",
-                        (producto_id, "entrada", producto.stock, "Stock inicial"),
+                        "INSERT INTO movimientos (producto_id, tipo, cantidad, nota, costo_unitario)"
+                        " VALUES (?, ?, ?, ?, ?)",
+                        (producto_id, "entrada", producto.stock, "Stock inicial", producto.costo),
                     )
 
     def obtener_producto(self, producto_id: int) -> Optional[Producto]:
@@ -144,7 +147,8 @@ class InventarioRepository:
             cur = self.conn.execute(
                 """
                 UPDATE productos
-                SET sku = ?, nombre = ?, categoria_id = ?, precio = ?, stock_minimo = ?
+                SET sku = ?, nombre = ?, categoria_id = ?, precio = ?, stock_minimo = ?,
+                    costo = ?
                 WHERE id = ?
                 """,
                 (
@@ -153,6 +157,7 @@ class InventarioRepository:
                     producto.categoria_id,
                     producto.precio,
                     producto.stock_minimo,
+                    producto.costo,
                     producto.id,
                 ),
             )
@@ -168,17 +173,30 @@ class InventarioRepository:
     # ------------------------------------------------------------------
     # Movimientos
     # ------------------------------------------------------------------
-    def registrar_movimiento(self, movimiento: Movimiento, nuevo_stock: int) -> Movimiento:
-        """Guarda el movimiento y actualiza el stock en UNA sola transacción:
-        o se hacen las dos cosas, o ninguna."""
+    def registrar_movimiento(
+        self, movimiento: Movimiento, nuevo_stock: int, nuevo_costo: Optional[float]
+    ) -> Movimiento:
+        """Guarda el movimiento y actualiza stock y costo en UNA sola transacción:
+        o se hace todo, o nada."""
         with self.conn:
             cur = self.conn.execute(
-                "INSERT INTO movimientos (producto_id, tipo, cantidad, nota) VALUES (?, ?, ?, ?)",
-                (movimiento.producto_id, movimiento.tipo, movimiento.cantidad, movimiento.nota),
+                """
+                INSERT INTO movimientos
+                    (producto_id, tipo, cantidad, nota, costo_unitario, precio_unitario)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    movimiento.producto_id,
+                    movimiento.tipo,
+                    movimiento.cantidad,
+                    movimiento.nota,
+                    movimiento.costo_unitario,
+                    movimiento.precio_unitario,
+                ),
             )
             self.conn.execute(
-                "UPDATE productos SET stock = ? WHERE id = ?",
-                (nuevo_stock, movimiento.producto_id),
+                "UPDATE productos SET stock = ?, costo = ? WHERE id = ?",
+                (nuevo_stock, nuevo_costo, movimiento.producto_id),
             )
         fila = self.conn.execute(
             "SELECT * FROM movimientos WHERE id = ?", (cur.lastrowid,)
@@ -207,3 +225,32 @@ class InventarioRepository:
         params = [valor for _, valor in activos]
         sql += " ORDER BY fecha DESC, id DESC"
         return [Movimiento.from_row(fila) for fila in self.conn.execute(sql, params)]
+
+    def ganancias_por_producto(
+        self, desde: Optional[date] = None, hasta: Optional[date] = None
+    ) -> list[Ganancia]:
+        """Suma las ventas de cada producto. Una venta es una salida con precio:
+        las mermas y los ajustes por conteo no lo tienen."""
+        filas = self.conn.execute(
+            """
+            SELECT p.sku, p.nombre,
+                   SUM(m.cantidad) AS unidades,
+                   SUM(m.cantidad * m.precio_unitario) AS ventas,
+                   SUM(CASE WHEN m.costo_unitario IS NULL THEN m.cantidad ELSE 0 END)
+                       AS unidades_sin_costo,
+                   SUM(CASE WHEN m.costo_unitario IS NULL THEN 0
+                            ELSE m.cantidad * m.precio_unitario END) AS ventas_con_costo,
+                   SUM(m.cantidad * COALESCE(m.costo_unitario, 0)) AS costo
+            FROM movimientos m JOIN productos p ON p.id = m.producto_id
+            WHERE m.tipo = 'salida' AND m.precio_unitario IS NOT NULL
+              AND (:desde IS NULL OR date(m.fecha) >= :desde)
+              AND (:hasta IS NULL OR date(m.fecha) <= :hasta)
+            GROUP BY p.id
+            ORDER BY ventas DESC
+            """,
+            {
+                "desde": desde.isoformat() if desde else None,
+                "hasta": hasta.isoformat() if hasta else None,
+            },
+        )
+        return [Ganancia.from_row(fila) for fila in filas]

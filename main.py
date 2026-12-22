@@ -2,13 +2,15 @@
 
 import customtkinter as ctk
 
-from app.database import get_connection, init_db
+from app.backup import traer_base_antigua
+from app.database import DB_PATH, DB_PATH_ANTIGUA, get_connection, init_db
 from app.repository import InventarioRepository
 from app.services import InventarioService
 from app.ui.main_window import MainWindow
 
 
 def main():
+    traer_base_antigua(DB_PATH_ANTIGUA, DB_PATH)
     init_db()
     conn = get_connection()
     service = InventarioService(InventarioRepository(conn))

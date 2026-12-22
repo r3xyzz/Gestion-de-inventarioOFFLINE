@@ -3,8 +3,14 @@
 import sqlite3
 from pathlib import Path
 
-# El archivo .db se guarda en la raíz del proyecto (al lado de main.py)
-DB_PATH = Path(__file__).resolve().parent.parent / "inventario.db"
+# Los datos viven en la carpeta del usuario, así son los mismos si la app se abre
+# desde el código o desde el .exe. No se usa Documentos porque OneDrive suele
+# sincronizarla, y eso puede dañar una base SQLite abierta.
+CARPETA_DATOS = Path.home() / "GestorInventario"
+DB_PATH = CARPETA_DATOS / "inventario.db"
+
+# Antes el archivo se guardaba al lado de main.py
+DB_PATH_ANTIGUA = Path(__file__).resolve().parent.parent / "inventario.db"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categorias (
@@ -18,6 +24,7 @@ CREATE TABLE IF NOT EXISTS productos (
     nombre        TEXT NOT NULL,
     categoria_id  INTEGER REFERENCES categorias(id) ON DELETE SET NULL,
     precio        REAL    NOT NULL DEFAULT 0 CHECK (precio >= 0),
+    costo         REAL    CHECK (costo >= 0),
     stock         INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
     stock_minimo  INTEGER NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0)
 );
@@ -28,11 +35,29 @@ CREATE TABLE IF NOT EXISTS movimientos (
     tipo         TEXT    NOT NULL CHECK (tipo IN ('entrada', 'salida')),
     cantidad     INTEGER NOT NULL CHECK (cantidad > 0),
     fecha        TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
-    nota         TEXT
+    nota         TEXT,
+    costo_unitario   REAL CHECK (costo_unitario >= 0),
+    precio_unitario  REAL CHECK (precio_unitario >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_movimientos_producto ON movimientos(producto_id);
 """
+
+# Columnas que no existían en versiones anteriores: (tabla, columna, definición)
+COLUMNAS_NUEVAS = [
+    ("productos", "costo", "REAL CHECK (costo >= 0)"),
+    ("movimientos", "costo_unitario", "REAL CHECK (costo_unitario >= 0)"),
+    ("movimientos", "precio_unitario", "REAL CHECK (precio_unitario >= 0)"),
+]
+
+
+def migrar(conn):
+    """Agrega las columnas que falten en una base antigua. No borra ni cambia datos."""
+    for tabla, columna, definicion in COLUMNAS_NUEVAS:
+        existentes = {fila[1] for fila in conn.execute(f"PRAGMA table_info({tabla})")}
+        if columna not in existentes:
+            conn.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
+    conn.commit()
 
 
 def get_connection(db_path=DB_PATH):
@@ -49,10 +74,11 @@ def get_connection(db_path=DB_PATH):
 
 
 def init_db(db_path=DB_PATH):
-    """Crea las tablas si todavía no existen. Se puede llamar muchas veces sin problema."""
+    """Crea o actualiza las tablas. Se puede llamar muchas veces sin problema."""
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA)
-        conn.commit()
+        migrar(conn)
     finally:
         conn.close()

@@ -16,6 +16,7 @@ COLUMNAS = {
     "nombre": "nombre",
     "categoria": "categoria",
     "precio": "precio",
+    "costo": "costo",
     "stock": "stock",
     "stock inicial": "stock",
     "stock minimo": "stock_minimo",
@@ -66,7 +67,7 @@ def leer_csv(ruta: str | Path) -> tuple[list[FilaCsv], list[str]]:
     return filas, ignoradas
 
 
-def leer_precio(texto: str) -> float:
+def leer_precio(texto: str, campo: str = "el precio") -> float:
     """Acepta 4990 | 1234,5 | 1234.5 | $1.234,50 | 1,234.50. Vacío = 0.
 
     '4.990' se rechaza: puede ser 4990 o 4,99, y adivinar mal
@@ -77,7 +78,7 @@ def leer_precio(texto: str) -> float:
         return 0.0
     if re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", limpio):
         raise ValueError(
-            f"el precio '{texto}' es ambiguo; escríbelo sin separador de miles "
+            f"{campo} '{texto}' es ambiguo; escríbelo sin separador de miles "
             f"(ej: {re.sub('[.,]', '', limpio)})"
         )
     if re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+(,\d+)?", limpio):
@@ -87,7 +88,7 @@ def leer_precio(texto: str) -> float:
     elif re.fullmatch(r"\d+([.,]\d+)?", limpio):
         limpio = limpio.replace(",", ".")
     else:
-        raise ValueError(f"el precio '{texto}' no es un número válido")
+        raise ValueError(f"{campo} '{texto}' no es un número válido (ej: 4990 o 4990,5)")
     return float(limpio)
 
 

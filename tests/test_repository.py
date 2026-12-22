@@ -83,7 +83,7 @@ def test_eliminar_categoria_deja_productos_sin_categoria(repo):
 def test_registrar_movimiento_actualiza_stock(repo):
     p = repo.crear_producto(Producto(sku="MRT-001", nombre="Martillo", stock=3))
 
-    mov = repo.registrar_movimiento(Movimiento(p.id, "entrada", 10, "compra"), nuevo_stock=13)
+    mov = repo.registrar_movimiento(Movimiento(p.id, "entrada", 10, "compra"), nuevo_stock=13, nuevo_costo=None)
 
     assert mov.id is not None
     assert mov.fecha is not None
@@ -96,7 +96,7 @@ def test_movimiento_invalido_no_deja_cambios(repo):
     p = repo.crear_producto(Producto(sku="MRT-001", nombre="Martillo", stock=3))
 
     with pytest.raises(sqlite3.IntegrityError):
-        repo.registrar_movimiento(Movimiento(p.id, "salida", 5), nuevo_stock=-2)
+        repo.registrar_movimiento(Movimiento(p.id, "salida", 5), nuevo_stock=-2, nuevo_costo=None)
 
     assert repo.obtener_producto(p.id).stock == 3
     assert repo.listar_movimientos() == []
@@ -104,7 +104,7 @@ def test_movimiento_invalido_no_deja_cambios(repo):
 
 def test_eliminar_producto_borra_sus_movimientos(repo):
     p = repo.crear_producto(Producto(sku="MRT-001", nombre="Martillo"))
-    repo.registrar_movimiento(Movimiento(p.id, "entrada", 5), nuevo_stock=5)
+    repo.registrar_movimiento(Movimiento(p.id, "entrada", 5), nuevo_stock=5, nuevo_costo=None)
 
     repo.eliminar_producto(p.id)
 

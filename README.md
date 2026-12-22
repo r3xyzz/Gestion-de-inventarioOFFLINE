@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para gestionar inventario de forma **100% offline**,
 hecha con **Python**, **SQLite** y **CustomTkinter**. Todos los datos se guardan
-en un archivo local (`inventario.db`), sin servidores ni conexión a internet.
+en un archivo local (`GestorInventario/inventario.db`, en tu carpeta de usuario), sin servidores ni conexión a internet.
 
 ![Pestaña de productos](docs/img/productos.png)
 
@@ -13,12 +13,14 @@ en un archivo local (`inventario.db`), sin servidores ni conexión a internet.
 - [x] Validaciones: SKU único, sin precios negativos, no se puede sacar más stock del que hay
 - [x] Alertas de stock bajo (filas en rojo)
 - [x] Búsqueda por nombre o SKU y filtro por categoría
+- [x] Costo promedio y ganancias por período y por producto
+- [x] Se puede generar un `.exe` que no necesita Python
 - [x] Tablas ordenables con un clic en el encabezado
 - [x] Reportes: resumen del inventario, productos con stock bajo y últimos movimientos, con filtro por fecha y tipo
 - [x] Importar productos desde CSV
 - [x] Copias de seguridad: automática cada día, manual y restauración
 - [x] Exportar inventario y movimientos a CSV (se abre directo en Excel)
-- [x] 120 tests automatizados con pytest
+- [x] 145 tests automatizados con pytest
 
 ![Pestaña de reportes](docs/img/reportes.png)
 
@@ -28,7 +30,12 @@ en un archivo local (`inventario.db`), sin servidores ni conexión a internet.
 - CustomTkinter (interfaz gráfica)
 - Pytest (tests)
 
-## 🚀 Instalación
+## ⬇️ Descargar
+[**Descargar GestorInventario.exe**](https://github.com/r3xyzz/Gestion-de-inventarioOFFLINE/releases/latest/download/GestorInventario.exe) (Windows, no necesita Python).
+
+Windows puede mostrar una advertencia la primera vez, porque el programa no está firmado.
+
+## 🚀 Instalación desde el código
 ```bash
 git clone https://github.com/r3xyzz/Gestion-de-inventarioOFFLINE.git
 cd Gestion-de-inventarioOFFLINE
@@ -39,7 +46,7 @@ python main.py
 ```
 
 ## 💾 Copias de seguridad
-- **Automática:** la primera vez que abres la app cada día se guarda una copia en `respaldos/`. Se conservan las últimas 30.
+- **Automática:** la primera vez que abres la app cada día se guarda una copia en `GestorInventario/respaldos/`. Se conservan las últimas 30.
 - **Manual:** con el botón **Respaldar** eliges dónde guardarla. Conviene usar otro disco o un pendrive: la carpeta `respaldos/` está en el mismo equipo.
 - **Restaurar:** reemplaza todos los datos por los de la copia. Antes guarda los datos actuales en `respaldos/`.
 
@@ -47,13 +54,33 @@ python main.py
 Usa un CSV con encabezados en la primera fila, igual al que exporta la app:
 
 ```
-SKU;Nombre;Categoría;Precio;Stock;Stock mínimo
-MRT-001;Martillo;Herramientas;4990;10;3
+SKU;Nombre;Categoría;Precio;Costo;Stock;Stock mínimo
+MRT-001;Martillo;Herramientas;4990;2500;10;3
 ```
 - Solo `SKU` y `Nombre` son obligatorias. Las categorías que no existen se crean.
 - Los productos cuyo SKU ya existe se omiten, sin cambiarlos.
 - Si alguna fila tiene errores no se importa nada, y la app indica qué líneas corregir.
 - Escribe los precios sin separador de miles: `4.990` se rechaza porque puede ser 4990 o 4,99.
+
+## 💰 Costos y ganancias
+- **Entradas:** al indicar el costo por unidad se actualiza el costo promedio del producto. Por ejemplo, 10 unidades a $100 más 10 a $200 quedan en $150.
+- **Salidas:** con precio de venta cuentan como venta; sin precio son una merma o uso interno y no afectan la ganancia.
+- Cada venta guarda el costo de ese momento, así que los cambios de costo posteriores no alteran las ganancias pasadas.
+- Las salidas registradas antes de esta función no tienen precio y no aparecen en Ganancias.
+- Eliminar un producto borra también sus ventas de los reportes.
+
+## 📦 Generar el .exe
+```bash
+pip install -r requirements-build.txt
+python construir_exe.py
+```
+Se crea `dist/GestorInventario.exe`: un solo archivo que se puede copiar a otro PC con Windows. Cada PC tiene su propio inventario.
+
+Para publicar una versión nueva, sube un tag: GitHub corre los tests, genera el `.exe` y lo agrega a Releases.
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
 
 ## 🧪 Tests
 ```bash
@@ -76,6 +103,7 @@ Interfaz (app/ui)  →  Servicio (reglas de negocio)  →  Repositorio (SQL)  �
 | `app/services.py` | Reglas de negocio, validaciones y exportación a CSV |
 | `app/importador.py` | Lectura y conversión de los CSV que se importan |
 | `app/backup.py` | Crear, rotar y restaurar copias de seguridad |
+| `construir_exe.py` | Genera el `.exe` con PyInstaller |
 | `app/ui/` | Ventana principal, pestañas, tablas y formularios |
 | `tests/` | Tests del repositorio y del servicio |
 

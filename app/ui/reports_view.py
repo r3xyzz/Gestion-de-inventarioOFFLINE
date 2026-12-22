@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from app.services import SIN_FILTRO, FiltroMovimientos, InventarioError, InventarioService
 from app.ui.tabla import colorear_movimientos, crear_tabla, formatear_precio, texto_tipo
+from app.ui.tarjetas import crear_tarjetas
 
 LIMITE_HISTORIAL = 200
 TIPOS = {"Todos": None, "Entradas": "entrada", "Salidas": "salida"}
@@ -41,6 +42,12 @@ def a_fecha(texto: str) -> date | None:
     raise InventarioError(f"La fecha '{texto}' no es válida. Ejemplo: 2026-01-31.")
 
 
+def vaciar(entrada: ctk.CTkEntry) -> None:
+    """Borra el texto. Si ya está vacía no la toca: CustomTkinter le quitaría la ayuda gris."""
+    if entrada.get():
+        entrada.delete(0, "end")
+
+
 class ReportsView(ctk.CTkFrame):
     def __init__(self, master, service: InventarioService):
         super().__init__(master, fg_color="transparent")
@@ -57,24 +64,14 @@ class ReportsView(ctk.CTkFrame):
     # ------------------------------------------------------------------
     def _crear_tarjetas(self):
         """Cuatro tarjetas con las cifras principales del inventario."""
-        fila = ctk.CTkFrame(self, fg_color="transparent")
-        fila.pack(fill="x", pady=(0, 12))
-
-        self.valores = {}
         tarjetas = [
             ("productos", "Productos"),
             ("unidades", "Unidades en stock"),
             ("valor", "Valor del inventario"),
             ("bajo", "Con stock bajo"),
         ]
-        for columna, (clave, titulo) in enumerate(tarjetas):
-            fila.grid_columnconfigure(columna, weight=1, uniform="tarjetas")
-            tarjeta = ctk.CTkFrame(fila, corner_radius=10)
-            tarjeta.grid(row=0, column=columna, sticky="ew", padx=(0 if columna == 0 else 10, 0))
-            ctk.CTkLabel(tarjeta, text=titulo, text_color="gray").pack(anchor="w", padx=16, pady=(12, 0))
-            valor = ctk.CTkLabel(tarjeta, text="—", font=ctk.CTkFont(size=24, weight="bold"))
-            valor.pack(anchor="w", padx=16, pady=(0, 12))
-            self.valores[clave] = valor
+        fila, self.valores = crear_tarjetas(self, tarjetas)
+        fila.pack(fill="x", pady=(0, 12))
 
     def _crear_tablas(self):
         """Stock bajo a la izquierda, historial a la derecha."""
@@ -177,8 +174,8 @@ class ReportsView(ctk.CTkFrame):
 
     def limpiar_filtros(self):
         self.menu_tipo.set("Todos")
-        self.entrada_desde.delete(0, "end")
-        self.entrada_hasta.delete(0, "end")
+        vaciar(self.entrada_desde)
+        vaciar(self.entrada_hasta)
         self.filtrar()
 
     # ------------------------------------------------------------------

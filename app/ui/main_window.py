@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from app.services import InventarioError, InventarioService
 from app.ui.products_view import ProductsView
+from app.ui.profits_view import ProfitsView
 from app.ui.reports_view import ReportsView
 
 
@@ -36,6 +37,7 @@ class MainWindow(ctk.CTk):
 
         tab_productos = self.pestanas.add("Productos")
         tab_reportes = self.pestanas.add("Reportes")
+        tab_ganancias = self.pestanas.add("Ganancias")
 
         self.vista_productos = ProductsView(tab_productos, service)
         self.vista_productos.pack(fill="both", expand=True)
@@ -43,11 +45,17 @@ class MainWindow(ctk.CTk):
         self.vista_reportes = ReportsView(tab_reportes, service)
         self.vista_reportes.pack(fill="both", expand=True)
 
+        self.vista_ganancias = ProfitsView(tab_ganancias, service)
+        self.vista_ganancias.pack(fill="both", expand=True)
+
+        self.vistas = {
+            "Productos": self.vista_productos,
+            "Reportes": self.vista_reportes,
+            "Ganancias": self.vista_ganancias,
+        }
+
     def _al_cambiar_pestana(self):
-        if self.pestanas.get() == "Reportes":
-            self.vista_reportes.recargar()
-        else:
-            self.vista_productos.recargar()
+        self.vistas[self.pestanas.get()].recargar()
 
     # ------------------------------------------------------------------
     # Copias de seguridad

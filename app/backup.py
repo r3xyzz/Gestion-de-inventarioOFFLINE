@@ -10,7 +10,7 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from app.database import SCHEMA
+from app.database import SCHEMA, migrar
 
 MAX_AUTOMATICOS = 30
 TABLAS = ("categorias", "productos", "movimientos")
@@ -39,6 +39,19 @@ def crear_respaldo(conn, destino: str | Path) -> Path:
     finally:
         Path(temporal).unlink(missing_ok=True)
     return destino
+
+
+def traer_base_antigua(origen: Path, destino: Path) -> bool:
+    """Copia la base desde su ubicación anterior, solo si en la nueva no hay ninguna.
+    El archivo original no se modifica ni se borra."""
+    if destino.exists() or not origen.is_file():
+        return False
+    conn = sqlite3.connect(origen)
+    try:
+        crear_respaldo(conn, destino)
+    finally:
+        conn.close()
+    return True
 
 
 def respaldo_automatico(conn, carpeta: str | Path) -> Path | None:
@@ -81,6 +94,7 @@ def restaurar_respaldo(conn, origen: str | Path, carpeta: str | Path) -> Path:
                 archivo.backup(memoria)
             finally:
                 archivo.close()
+            migrar(memoria)  # los respaldos de versiones anteriores también sirven
             valido = _es_inventario_valido(memoria)
         except sqlite3.DatabaseError:
             valido = False

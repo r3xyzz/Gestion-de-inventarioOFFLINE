@@ -49,6 +49,7 @@ def test_no_permite_sku_duplicado(service):
         ({"sku": "A", "nombre": "X", "precio": "gratis"}, "precio"),
         ({"sku": "A", "nombre": "X", "precio": float("nan")}, "precio"),
         ({"sku": "A", "nombre": "X", "precio": float("inf")}, "precio"),
+        ({"sku": "A", "nombre": "X", "costo": -1}, "costo"),
         ({"sku": "A", "nombre": "X", "stock_minimo": -3}, "stock mínimo"),
         ({"sku": "A", "nombre": "X", "stock_inicial": 2.5}, "stock inicial"),
         ({"sku": "A", "nombre": "X", "categoria_id": 999}, "categoría"),
@@ -310,7 +311,7 @@ def leer_csv(ruta):
 
 def test_exportar_inventario_csv(service, tmp_path):
     cat = service.crear_categoria("Herramientas")
-    service.crear_producto("A", "Martillo", precio=1234.5, stock_inicial=2, stock_minimo=5, categoria_id=cat.id)
+    service.crear_producto("A", "Martillo", precio=1234.5, stock_inicial=2, stock_minimo=5, categoria_id=cat.id, costo=900.5)
     service.crear_producto("B", "Clavos", precio=50, stock_inicial=10)
     ruta = tmp_path / "inventario.csv"
 
@@ -318,20 +319,20 @@ def test_exportar_inventario_csv(service, tmp_path):
 
     filas = leer_csv(ruta)
     assert filas[0][0] == "SKU"
-    assert filas[1] == ["B", "Clavos", "", "50", "10", "0", "500", "OK"]
-    assert filas[2] == ["A", "Martillo", "Herramientas", "1234,5", "2", "5", "2469", "Stock bajo"]
+    assert filas[1] == ["B", "Clavos", "", "50", "", "10", "0", "500", "OK"]
+    assert filas[2] == ["A", "Martillo", "Herramientas", "1234,5", "900,5", "2", "5", "2469", "Stock bajo"]
 
 
 def test_exportar_movimientos_csv(service, tmp_path):
     p = service.crear_producto("A", "Martillo", stock_inicial=3)
-    service.registrar_salida(p.id, 1, "venta")
+    service.registrar_salida(p.id, 1, "venta", precio=1500)
     ruta = tmp_path / "movimientos.csv"
 
     assert service.exportar_movimientos_csv(ruta) == 2
 
     filas = leer_csv(ruta)
-    assert filas[0] == ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Nota"]
-    assert filas[1][1:] == ["A", "Martillo", "salida", "1", "venta"]
+    assert filas[0] == ["Fecha", "SKU", "Producto", "Tipo", "Cantidad", "Costo unitario", "Precio de venta", "Nota"]
+    assert filas[1][1:] == ["A", "Martillo", "salida", "1", "", "1500", "venta"]
 
 
 def test_exportar_a_carpeta_inexistente_da_error_claro(service, tmp_path):

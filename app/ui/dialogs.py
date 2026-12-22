@@ -4,9 +4,10 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+from app.importador import leer_precio
 from app.models import Producto
 from app.services import InventarioError, InventarioService
-from app.ui.tabla import colorear_movimientos, crear_tabla, texto_tipo
+from app.ui.tabla import colorear_movimientos, crear_tabla, formatear_precio, texto_tipo
 
 SIN_CATEGORIA = "Sin categoría"
 
@@ -25,13 +26,22 @@ def a_entero(texto: str, campo: str) -> int:
 
 
 def a_decimal(texto: str, campo: str) -> float:
-    texto = texto.strip().replace(",", ".")
-    if not texto:
-        return 0.0
     try:
-        return float(texto)
-    except ValueError:
-        raise InventarioError(f"{campo} debe ser un número (ej: 4990 o 4990.5).") from None
+        return leer_precio(texto, campo)
+    except ValueError as e:
+        raise InventarioError(str(e)) from None
+
+
+def a_decimal_opcional(texto: str, campo: str) -> float | None:
+    """Como a_decimal, pero vacío significa 'sin dato' y no cero."""
+    return a_decimal(texto, campo) if texto.strip() else None
+
+
+def numero_a_texto(valor: float | None) -> str:
+    """Para rellenar un campo: 4990.0 -> '4990' | None -> ''"""
+    if valor is None:
+        return ""
+    return str(int(valor)) if float(valor).is_integer() else str(valor)
 
 
 # ----------------------------------------------------------------------
@@ -83,7 +93,7 @@ class ProductoDialog(DialogoBase):
         form = ctk.CTkFrame(self, fg_color="transparent")
         form.pack(padx=24, pady=20)
 
-        campos = [("sku", "SKU *"), ("nombre", "Nombre *"), ("precio", "Precio")]
+        campos = [("sku", "SKU *"), ("nombre", "Nombre *"), ("precio", "Precio de venta"), ("costo", "Costo por unidad")]
         if self.es_nuevo:
             campos.append(("stock_inicial", "Stock inicial"))
         campos.append(("stock_minimo", "Stock mínimo"))
@@ -123,10 +133,10 @@ class ProductoDialog(DialogoBase):
         self.menu_categoria.set(seleccionar if seleccionar in self.categorias else SIN_CATEGORIA)
 
     def _rellenar(self, p: Producto):
-        precio = int(p.precio) if float(p.precio).is_integer() else p.precio
         self.entradas["sku"].insert(0, p.sku)
         self.entradas["nombre"].insert(0, p.nombre)
-        self.entradas["precio"].insert(0, str(precio))
+        self.entradas["precio"].insert(0, numero_a_texto(p.precio))
+        self.entradas["costo"].insert(0, numero_a_texto(p.costo))
         self.entradas["stock_minimo"].insert(0, str(p.stock_minimo))
         nombre_cat = next((n for n, i in self.categorias.items() if i == p.categoria_id), None)
         self._cargar_categorias(seleccionar=nombre_cat)
@@ -148,18 +158,20 @@ class ProductoDialog(DialogoBase):
             sku = self.entradas["sku"].get()
             nombre = self.entradas["nombre"].get()
             precio = a_decimal(self.entradas["precio"].get(), "El precio")
+            costo = a_decimal_opcional(self.entradas["costo"].get(), "El costo")
             stock_minimo = a_entero(self.entradas["stock_minimo"].get(), "El stock mínimo")
             categoria_id = self.categorias.get(self.menu_categoria.get())
 
             if self.producto is None:
                 stock_inicial = a_entero(self.entradas["stock_inicial"].get(), "El stock inicial")
                 self.service.crear_producto(
-                    sku, nombre, precio, stock_inicial, stock_minimo, categoria_id
+                    sku, nombre, precio, stock_inicial, stock_minimo, categoria_id, costo
                 )
             else:
                 self.producto.sku = sku
                 self.producto.nombre = nombre
                 self.producto.precio = precio
+                self.producto.costo = costo
                 self.producto.stock_minimo = stock_minimo
                 self.producto.categoria_id = categoria_id
                 self.service.actualizar_producto(self.producto)
@@ -177,6 +189,12 @@ TEXTOS_MOVIMIENTO = {
     "entrada": ("Registrar entrada", "Cantidad *", "compra"),
     "salida": ("Registrar salida", "Cantidad *", "venta"),
     "ajuste": ("Ajustar stock por conteo", "Stock contado *", "conteo mensual"),
+}
+
+# tipo -> (etiqueta, ayuda)
+TEXTOS_DINERO = {
+    "entrada": ("Costo por unidad", "Vacío: se mantiene el costo actual."),
+    "salida": ("Precio de venta por unidad", "Vacío: no es una venta (merma, uso interno)."),
 }
 
 
@@ -206,7 +224,21 @@ class MovimientoDialog(DialogoBase):
         self.entrada_nota = ctk.CTkEntry(form, width=240, placeholder_text=ejemplo_nota)
         self.entrada_nota.grid(row=2, column=1, pady=6)
 
-        self.botones(3, form)
+        self.entrada_dinero = ctk.CTkEntry(form, width=240)
+        if tipo in TEXTOS_DINERO:
+            etiqueta, ayuda = TEXTOS_DINERO[tipo]
+            ctk.CTkLabel(form, text=etiqueta, anchor="w").grid(
+                row=3, column=0, sticky="w", padx=(0, 12), pady=6
+            )
+            self.entrada_dinero.grid(row=3, column=1, pady=6)
+            ctk.CTkLabel(form, text=ayuda, text_color="gray", anchor="w").grid(
+                row=4, column=1, sticky="w"
+            )
+            # Un precio 0 significa que no se ha definido: no se propone como venta gratis
+            sugerido = producto.costo if tipo == "entrada" else (producto.precio or None)
+            self.entrada_dinero.insert(0, numero_a_texto(sugerido))
+
+        self.botones(5, form)
         self.after(200, self.entrada_cantidad.focus_set)
 
     def guardar(self):
@@ -223,9 +255,11 @@ class MovimientoDialog(DialogoBase):
                         "Sin cambios", "El stock contado coincide con el registrado.", parent=self
                     )
             elif self.tipo == "entrada":
-                self.service.registrar_entrada(self.producto.id_guardado, cantidad, nota)
+                costo = a_decimal_opcional(self.entrada_dinero.get(), "El costo")
+                self.service.registrar_entrada(self.producto.id_guardado, cantidad, nota, costo)
             else:
-                self.service.registrar_salida(self.producto.id_guardado, cantidad, nota)
+                precio = a_decimal_opcional(self.entrada_dinero.get(), "El precio de venta")
+                self.service.registrar_salida(self.producto.id_guardado, cantidad, nota, precio)
         except InventarioError as e:
             self.mostrar_error(e)
             return
@@ -254,16 +288,27 @@ class HistorialDialog(DialogoBase):
             ("fecha", "Fecha", 150, "w"),
             ("tipo", "Tipo", 110, "center"),
             ("cantidad", "Cantidad", 110, "center"),
-            ("nota", "Nota", 280, "w"),
+            ("costo", "Costo", 110, "e"),
+            ("precio", "Venta", 110, "e"),
+            ("nota", "Nota", 220, "w"),
         ]
         contenedor, self.tabla = crear_tabla(
-            cuerpo, columnas, columna_flexible="nota", numericas=["cantidad"]
+            cuerpo, columnas, columna_flexible="nota", numericas=["cantidad", "costo", "precio"]
         )
         contenedor.pack(fill="both", expand=True)
         colorear_movimientos(self.tabla)
         for m in movimientos:
             self.tabla.insert(
-                "", "end", values=(m.fecha_corta, texto_tipo(m), m.cantidad, m.nota or ""), tags=(m.tipo,)
+                "", "end",
+                values=(
+                    m.fecha_corta,
+                    texto_tipo(m),
+                    m.cantidad,
+                    "—" if m.costo_unitario is None else formatear_precio(m.costo_unitario),
+                    "—" if m.precio_unitario is None else formatear_precio(m.precio_unitario),
+                    m.nota or "",
+                ),
+                tags=(m.tipo,),
             )
         ctk.CTkButton(cuerpo, text="Cerrar", width=100, fg_color="gray", command=self.destroy).pack(
             anchor="e", pady=(12, 0)

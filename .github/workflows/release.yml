@@ -1,0 +1,28 @@
+# Al subir un tag como v1.0.0: corre los tests, genera el .exe y lo publica en Releases.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # necesario para crear el release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements-build.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Generar el .exe
+        run: python construir_exe.py
+      - name: Publicar el release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/GestorInventario.exe --verify-tag --generate-notes --title "Gestor de Inventario $env:GITHUB_REF_NAME"
