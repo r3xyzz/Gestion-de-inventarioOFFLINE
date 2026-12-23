@@ -1,4 +1,4 @@
-"""Pestaña de productos: búsqueda, tabla y botones de acción."""
+"""Pantalla de productos: búsqueda, tabla y acciones."""
 
 from tkinter import filedialog, messagebox
 
@@ -7,19 +7,30 @@ import customtkinter as ctk
 from app.services import ImportacionError, InventarioError, InventarioService
 from app.ui.dialogs import CategoriasDialog, HistorialDialog, MovimientoDialog, ProductoDialog
 from app.ui.tabla import crear_tabla, formatear_precio
+from app.ui.tema import (
+    ELEVADO,
+    ENTRADA,
+    PELIGRO,
+    SALIDA,
+    SECUNDARIO,
+    TEXTO,
+    TEXTO_TENUE,
+    encabezado,
+)
 
 TODAS = "Todas las categorías"
 MAX_ERRORES_VISIBLES = 10
+MAX_NOMBRE_VISIBLE = 28
 
 # (clave, título, ancho, alineación)
 COLUMNAS = [
-    ("sku", "SKU", 110, "w"),
-    ("nombre", "Nombre", 260, "w"),
-    ("categoria", "Categoría", 150, "w"),
-    ("precio", "Precio", 110, "e"),
+    ("sku", "SKU", 105, "w"),
+    ("nombre", "Nombre", 200, "w"),
+    ("categoria", "Categoría", 130, "w"),
+    ("precio", "Precio", 100, "e"),
     ("stock", "Stock", 80, "center"),
-    ("minimo", "Mínimo", 80, "center"),
-    ("estado", "Estado", 120, "center"),
+    ("minimo", "Mínimo", 90, "center"),
+    ("estado", "Estado", 115, "center"),
 ]
 
 
@@ -29,63 +40,89 @@ class ProductsView(ctk.CTkFrame):
         self.service = service
         self.categorias: dict[str, int] = {}
 
-        self._crear_barra_superior()
+        self._crear_encabezado()
+        self._crear_filtros()
+        self._crear_barra_seleccion()  # antes que la tabla, para que no la tape si falta espacio
         self._crear_tabla()
-        self._crear_barra_inferior()
+        self._al_seleccionar()
         self.recargar()
 
     # ------------------------------------------------------------------
     # Construcción de la interfaz
     # ------------------------------------------------------------------
-    def _crear_barra_superior(self):
-        barra = ctk.CTkFrame(self, fg_color="transparent")
-        barra.pack(fill="x", pady=(0, 10))
-
-        self.entrada_buscar = ctk.CTkEntry(barra, width=220, placeholder_text="🔍 Buscar por nombre o SKU")
-        self.entrada_buscar.pack(side="left")
-        self.entrada_buscar.bind("<KeyRelease>", lambda _e: self.refrescar())
-
-        self.menu_categoria = ctk.CTkOptionMenu(
-            barra, width=200, values=[TODAS], command=lambda _v: self.refrescar()
+    def _crear_encabezado(self):
+        barra, self.etiqueta_resumen = encabezado(self, "Productos")
+        barra.pack(fill="x", pady=(0, 16))
+        ctk.CTkButton(barra, text="+ Nuevo producto", width=140, height=36, command=self.nuevo).pack(
+            side="right"
         )
-        self.menu_categoria.pack(side="left", padx=10)
-
-        acciones = [
-            ("+ Nuevo", self.nuevo, None),
-            ("Editar", self.editar, None),
-            ("Eliminar", self.eliminar, ("#c62828", "#8e0000")),
-            ("▲ Entrada", lambda: self.movimiento("entrada"), ("#2e7d32", "#1b5e20")),
-            ("▼ Salida", lambda: self.movimiento("salida"), ("#ef6c00", "#b53d00")),
-        ]
-        # Se agregan de derecha a izquierda para que queden en orden
-        for texto, comando, colores in reversed(acciones):
-            extra = {"fg_color": colores[0], "hover_color": colores[1]} if colores else {}
-            ctk.CTkButton(barra, text=texto, width=95, command=comando, **extra).pack(
-                side="right", padx=(6, 0)
+        for texto, comando in [
+            ("Importar CSV", self.importar),
+            ("Categorías", self.gestionar_categorias),
+        ]:
+            ctk.CTkButton(barra, text=texto, width=110, height=36, command=comando, **SECUNDARIO).pack(
+                side="right", padx=(0, 8)
             )
+
+    def _crear_filtros(self):
+        barra = ctk.CTkFrame(self, fg_color="transparent")
+        barra.pack(fill="x", pady=(0, 12))
+        self.menu_categoria = ctk.CTkOptionMenu(
+            barra, width=210, height=36, values=[TODAS], command=lambda _v: self.refrescar()
+        )
+        self.menu_categoria.pack(side="right", padx=(8, 0))
+        self.entrada_buscar = ctk.CTkEntry(barra, height=36, placeholder_text="Buscar por nombre o SKU")
+        self.entrada_buscar.pack(side="left", fill="x", expand=True)
+        self.entrada_buscar.bind("<KeyRelease>", lambda _e: self.refrescar())
 
     def _crear_tabla(self):
         contenedor, self.tabla = crear_tabla(
             self, COLUMNAS, columna_flexible="nombre", numericas=["precio", "stock", "minimo"]
         )
         contenedor.pack(fill="both", expand=True)
-        self.tabla.bind("<Double-1>", lambda _e: self.editar())
+        self.tabla.bind("<Double-1>", self._al_doble_clic)
+        self.tabla.bind("<<TreeviewSelect>>", lambda _e: self._al_seleccionar())
 
-    def _crear_barra_inferior(self):
-        barra = ctk.CTkFrame(self, fg_color="transparent")
-        barra.pack(fill="x", pady=(8, 0))
-        ctk.CTkButton(barra, text="⬆ Importar CSV", width=130, command=self.importar).pack(side="right")
-        ctk.CTkButton(barra, text="Categorías", width=110, command=self.gestionar_categorias).pack(
-            side="right", padx=(0, 8)
-        )
-        ctk.CTkButton(
-            barra, text="Ajustar stock", width=110, command=lambda: self.movimiento("ajuste")
-        ).pack(side="right", padx=(0, 8))
-        ctk.CTkButton(barra, text="Historial", width=90, command=self.ver_historial).pack(
-            side="right", padx=(0, 8)
-        )
-        self.etiqueta_resumen = ctk.CTkLabel(barra, text="", anchor="w")
-        self.etiqueta_resumen.pack(side="left")
+    def _crear_barra_seleccion(self):
+        """Acciones sobre el producto elegido: se activan al hacer clic en una fila."""
+        barra = ctk.CTkFrame(self, border_width=1)
+        barra.pack(side="bottom", fill="x", pady=(12, 0))
+        acciones = [
+            ("Entrada", lambda: self.movimiento("entrada"), ENTRADA),
+            ("Salida", lambda: self.movimiento("salida"), SALIDA),
+            ("Ajustar", lambda: self.movimiento("ajuste"), SECUNDARIO),
+            ("Historial", self.ver_historial, SECUNDARIO),
+            ("Editar", self.editar, SECUNDARIO),
+            ("Eliminar", self.eliminar, PELIGRO),
+        ]
+        self.botones_seleccion = []
+        # Se agregan de derecha a izquierda para que queden en orden
+        for i, (texto, comando, estilo) in enumerate(reversed(acciones)):
+            boton = ctk.CTkButton(barra, text=texto, width=78, height=34, command=comando, **estilo)
+            boton.pack(side="right", padx=(0, 12 if i == 0 else 6), pady=10)
+            self.botones_seleccion.append((boton, estilo))
+        self.etiqueta_seleccion = ctk.CTkLabel(barra, text="", anchor="w")
+        self.etiqueta_seleccion.pack(side="left", fill="x", expand=True, padx=16)
+
+    def _al_seleccionar(self):
+        seleccion = self.tabla.selection()
+        for boton, estilo in self.botones_seleccion:
+            boton.configure(
+                state="normal" if seleccion else "disabled",
+                fg_color=estilo["fg_color"] if seleccion else ELEVADO,
+            )
+        if seleccion:
+            nombre = self.tabla.set(seleccion[0], "nombre")
+            if len(nombre) > MAX_NOMBRE_VISIBLE:
+                nombre = nombre[: MAX_NOMBRE_VISIBLE - 1] + "…"
+            self.etiqueta_seleccion.configure(text=nombre, text_color=TEXTO)
+        else:
+            self.etiqueta_seleccion.configure(text="Selecciona un producto", text_color=TEXTO_TENUE)
+
+    def _al_doble_clic(self, evento):
+        """Edita la fila. En los encabezados no: ahí dos clics seguidos ordenan la tabla."""
+        if self.tabla.identify_row(evento.y):
+            self.editar()
 
     # ------------------------------------------------------------------
     # Datos
@@ -119,7 +156,7 @@ class ProductsView(ctk.CTkFrame):
                     formatear_precio(p.precio),
                     p.stock,
                     p.stock_minimo,
-                    "⚠ Stock bajo" if p.stock_bajo else "OK",
+                    "Stock bajo" if p.stock_bajo else "OK",
                 ),
                 tags=("alerta",) if p.stock_bajo else (),
             )
@@ -127,6 +164,7 @@ class ProductsView(ctk.CTkFrame):
         # Mantener seleccionado el producto que estaba elegido
         if seleccion and self.tabla.exists(seleccion[0]):
             self.tabla.selection_set(seleccion[0])
+        self._al_seleccionar()
 
         bajos = sum(p.stock_bajo for p in productos)
         valor = sum(p.valor_total for p in productos)

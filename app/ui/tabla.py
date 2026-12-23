@@ -11,6 +11,7 @@ from tkinter import ttk
 import customtkinter as ctk
 
 from app.models import Movimiento
+from app.ui import tema
 
 ESTILO = "Inventario.Treeview"
 
@@ -29,43 +30,33 @@ def formatear_porcentaje(valor: float) -> str:
     return f"{valor:.1f}%".replace(".", ",")
 
 
-def color_alerta() -> str:
-    """Rojo para filas con problemas, legible en modo claro y oscuro."""
-    return "#ff6b6b" if ctk.get_appearance_mode() == "Dark" else "#c62828"
-
-
 def aplicar_estilo(widget) -> None:
-    oscuro = ctk.get_appearance_mode() == "Dark"
-    fondo = "#2b2b2b" if oscuro else "#ffffff"
-    texto = "#e5e5e5" if oscuro else "#1a1a1a"
-    cabecera = "#333333" if oscuro else "#e8e8e8"
-
-    fuente = tkfont.Font(family="Segoe UI", size=11)
+    fuente = tkfont.Font(family=tema.FUENTE, size=11)
     style = ttk.Style(widget)
     style.theme_use("clam")
     style.configure(
         ESTILO,
-        background=fondo,
-        fieldbackground=fondo,
-        foreground=texto,
+        background=tema.TARJETA,
+        fieldbackground=tema.TARJETA,
+        foreground=tema.TEXTO,
         font=fuente,
-        rowheight=fuente.metrics("linespace") + 12,
+        rowheight=fuente.metrics("linespace") + 16,
         borderwidth=0,
     )
     style.configure(
         f"{ESTILO}.Heading",
-        background=cabecera,
-        foreground=texto,
-        font=("Segoe UI", 11, "bold"),
+        background=tema.TARJETA,
+        foreground=tema.TEXTO_TENUE,
+        font=(tema.FUENTE, 10, "bold"),
         relief="flat",
-        padding=6,
+        padding=(4, 8),
     )
-    style.map(f"{ESTILO}.Heading", background=[("active", cabecera)])
+    style.map(f"{ESTILO}.Heading", background=[("active", tema.ELEVADO)])
     # Quitar el borde claro que el tema "clam" dibuja alrededor de la tabla
     style.layout(ESTILO, [("Treeview.treearea", {"sticky": "nswe"})])
     style.map(
         ESTILO,
-        background=[("selected", "#1f6aa5")],
+        background=[("selected", tema.SELECCION)],
         foreground=[("selected", "#ffffff")],
     )
 
@@ -123,8 +114,8 @@ def texto_tipo(movimiento: Movimiento) -> str:
 
 def colorear_movimientos(tabla: Tabla) -> None:
     """Verde para entradas y naranja para salidas (la fila lleva el tipo como tag)."""
-    tabla.tag_configure("entrada", foreground="#4caf50")
-    tabla.tag_configure("salida", foreground="#ffa726")
+    tabla.tag_configure("entrada", foreground=tema.VERDE)
+    tabla.tag_configure("salida", foreground=tema.NARANJA)
 
 
 def crear_tabla(master, columnas, columna_flexible: str, numericas=()) -> tuple[ctk.CTkFrame, Tabla]:
@@ -136,7 +127,7 @@ def crear_tabla(master, columnas, columna_flexible: str, numericas=()) -> tuple[
     Devuelve (contenedor, tabla): el contenedor es lo que se ubica con pack/grid.
     """
     aplicar_estilo(master)
-    contenedor = ctk.CTkFrame(master)
+    contenedor = ctk.CTkFrame(master, border_width=1)
 
     tabla = Tabla(contenedor, columnas, numericas, style=ESTILO, selectmode="browse")
     for clave, titulo, ancho, alineacion in columnas:
@@ -145,8 +136,8 @@ def crear_tabla(master, columnas, columna_flexible: str, numericas=()) -> tuple[
 
     scroll = ctk.CTkScrollbar(contenedor, command=tabla.yview)
     tabla.configure(yscrollcommand=scroll.set)
-    tabla.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=6)
-    scroll.pack(side="right", fill="y", pady=6)
+    scroll.pack(side="right", fill="y", padx=(0, 4), pady=8)  # antes que la tabla, para que siempre se vea
+    tabla.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=8)
 
-    tabla.tag_configure("alerta", foreground=color_alerta())
+    tabla.tag_configure("alerta", foreground=tema.ROJO)
     return contenedor, tabla

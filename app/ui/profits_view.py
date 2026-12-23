@@ -1,4 +1,4 @@
-"""Pestaña de ganancias: ventas, costos y margen por período."""
+"""Pantalla de ganancias: ventas, costos y margen por período."""
 
 from datetime import date
 from tkinter import messagebox
@@ -9,18 +9,19 @@ from app.services import InventarioError, InventarioService
 from app.ui.reports_view import a_fecha, vaciar
 from app.ui.tabla import crear_tabla, formatear_porcentaje, formatear_precio
 from app.ui.tarjetas import crear_tarjetas
+from app.ui.tema import NARANJA, SECUNDARIO, encabezado
 
 PERIODOS = ["Hoy", "Este mes", "Este año", "Todo"]
 PERSONALIZADO = "Personalizado"
 
 COLUMNAS = [
-    ("sku", "SKU", 110, "w"),
-    ("nombre", "Producto", 230, "w"),
+    ("sku", "SKU", 100, "w"),
+    ("nombre", "Producto", 170, "w"),
     ("unidades", "Unidades", 105, "center"),
-    ("ventas", "Ventas", 120, "e"),
-    ("costo", "Costo", 120, "e"),
-    ("ganancia", "Ganancia", 120, "e"),
-    ("margen", "Margen", 100, "e"),
+    ("ventas", "Ventas", 110, "e"),
+    ("costo", "Costo", 110, "e"),
+    ("ganancia", "Ganancia", 110, "e"),
+    ("margen", "Margen", 90, "e"),
 ]
 
 
@@ -40,6 +41,8 @@ class ProfitsView(ctk.CTkFrame):
         self.desde: date | None = None
         self.hasta: date | None = None
 
+        barra, _ = encabezado(self, "Ganancias", "Ventas, costos y margen del período")
+        barra.pack(fill="x", pady=(0, 16))
         self._crear_filtros()
         fila, self.valores = crear_tarjetas(
             self,
@@ -51,7 +54,7 @@ class ProfitsView(ctk.CTkFrame):
             ],
         )
         fila.pack(fill="x", pady=(0, 12))
-        self.aviso = ctk.CTkLabel(self, text="", anchor="w", text_color="#ffa726")
+        self.aviso = ctk.CTkLabel(self, text="", anchor="w", text_color=NARANJA)
         self.aviso.pack(side="bottom", fill="x", pady=(8, 0))
         contenedor, self.tabla = crear_tabla(
             self,
@@ -68,15 +71,15 @@ class ProfitsView(ctk.CTkFrame):
         barra = ctk.CTkFrame(self, fg_color="transparent")
         barra.pack(fill="x", pady=(0, 12))
         self.menu_periodo = ctk.CTkOptionMenu(
-            barra, width=140, values=PERIODOS, command=self.elegir_periodo
+            barra, width=140, height=36, values=PERIODOS, command=self.elegir_periodo
         )
         self.menu_periodo.pack(side="left")
-        self.entrada_desde = ctk.CTkEntry(barra, width=145, placeholder_text="Desde AAAA-MM-DD")
-        self.entrada_hasta = ctk.CTkEntry(barra, width=145, placeholder_text="Hasta AAAA-MM-DD")
+        self.entrada_desde = ctk.CTkEntry(barra, width=145, height=36, placeholder_text="Desde AAAA-MM-DD")
+        self.entrada_hasta = ctk.CTkEntry(barra, width=145, height=36, placeholder_text="Hasta AAAA-MM-DD")
         for entrada in (self.entrada_desde, self.entrada_hasta):
             entrada.pack(side="left", padx=(8, 0))
             entrada.bind("<Return>", lambda _e: self.filtrar())
-        ctk.CTkButton(barra, text="Ver período", width=100, command=self.filtrar).pack(
+        ctk.CTkButton(barra, text="Ver período", width=100, height=36, command=self.filtrar, **SECUNDARIO).pack(
             side="left", padx=(8, 0)
         )
 
@@ -125,7 +128,7 @@ class ProfitsView(ctk.CTkFrame):
         aviso = ""
         if total.unidades_sin_costo:
             aviso = (
-                f"⚠ Unidades vendidas sin costo registrado: {total.unidades_sin_costo}. "
+                f"Unidades vendidas sin costo registrado: {total.unidades_sin_costo}. "
                 "Suman en Ventas, pero no en Ganancia ni en Margen."
             )
         self.aviso.configure(text=aviso)

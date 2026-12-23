@@ -8,6 +8,7 @@ from app.importador import leer_precio
 from app.models import Producto
 from app.services import InventarioError, InventarioService
 from app.ui.tabla import colorear_movimientos, crear_tabla, formatear_precio, texto_tipo
+from app.ui.tema import PELIGRO, SECUNDARIO, TEXTO_TENUE
 
 SIN_CATEGORIA = "Sin categoría"
 
@@ -75,7 +76,7 @@ class DialogoBase(ctk.CTkToplevel):
         frame = ctk.CTkFrame(master, fg_color="transparent")
         frame.grid(row=fila, column=0, columnspan=2, sticky="e", pady=(16, 0))
         ctk.CTkButton(
-            frame, text="Cancelar", width=100, fg_color="gray", command=self.destroy
+            frame, text="Cancelar", width=100, command=self.destroy, **SECUNDARIO
         ).pack(side="left", padx=(0, 8))
         ctk.CTkButton(frame, text="Guardar", width=100, command=self.guardar).pack(side="left")
 
@@ -231,7 +232,7 @@ class MovimientoDialog(DialogoBase):
                 row=3, column=0, sticky="w", padx=(0, 12), pady=6
             )
             self.entrada_dinero.grid(row=3, column=1, pady=6)
-            ctk.CTkLabel(form, text=ayuda, text_color="gray", anchor="w").grid(
+            ctk.CTkLabel(form, text=ayuda, text_color=TEXTO_TENUE, anchor="w").grid(
                 row=4, column=1, sticky="w"
             )
             # Un precio 0 significa que no se ha definido: no se propone como venta gratis
@@ -310,7 +311,7 @@ class HistorialDialog(DialogoBase):
                 ),
                 tags=(m.tipo,),
             )
-        ctk.CTkButton(cuerpo, text="Cerrar", width=100, fg_color="gray", command=self.destroy).pack(
+        ctk.CTkButton(cuerpo, text="Cerrar", width=100, command=self.destroy, **SECUNDARIO).pack(
             anchor="e", pady=(12, 0)
         )
 
@@ -342,9 +343,9 @@ class CategoriasDialog(DialogoBase):
         botones.pack(fill="x")
         for texto, comando, extra in [
             ("Agregar", self.agregar, {}),
-            ("Renombrar", self.renombrar, {}),
-            ("Eliminar", self.eliminar, {"fg_color": "#c62828", "hover_color": "#8e0000"}),
-            ("Cerrar", self.destroy, {"fg_color": "gray"}),
+            ("Renombrar", self.renombrar, SECUNDARIO),
+            ("Eliminar", self.eliminar, PELIGRO),
+            ("Cerrar", self.destroy, SECUNDARIO),
         ]:
             ctk.CTkButton(botones, text=texto, width=95, command=comando, **extra).pack(
                 side="left", padx=(0, 6)

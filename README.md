@@ -4,7 +4,7 @@ Aplicación de escritorio para gestionar inventario de forma **100% offline**,
 hecha con **Python**, **SQLite** y **CustomTkinter**. Todos los datos se guardan
 en un archivo local (`GestorInventario/inventario.db`, en tu carpeta de usuario), sin servidores ni conexión a internet.
 
-![Pestaña de productos](docs/img/productos.png)
+![Pantalla de productos](docs/img/productos.png)
 
 ## ✨ Funcionalidades
 - [x] Crear, editar y eliminar productos y categorías
@@ -22,7 +22,9 @@ en un archivo local (`GestorInventario/inventario.db`, en tu carpeta de usuario)
 - [x] Exportar inventario y movimientos a CSV (se abre directo en Excel)
 - [x] 145 tests automatizados con pytest
 
-![Pestaña de reportes](docs/img/reportes.png)
+![Pantalla de reportes](docs/img/reportes.png)
+
+![Pantalla de ganancias](docs/img/ganancias.png)
 
 ## 🛠️ Tecnologías
 - Python 3
@@ -47,8 +49,8 @@ python main.py
 
 ## 💾 Copias de seguridad
 - **Automática:** la primera vez que abres la app cada día se guarda una copia en `GestorInventario/respaldos/`. Se conservan las últimas 30.
-- **Manual:** con el botón **Respaldar** eliges dónde guardarla. Conviene usar otro disco o un pendrive: la carpeta `respaldos/` está en el mismo equipo.
-- **Restaurar:** reemplaza todos los datos por los de la copia. Antes guarda los datos actuales en `respaldos/`.
+- **Manual:** con el botón **Respaldar datos** eliges dónde guardarla. Conviene usar otro disco o un pendrive: la carpeta `respaldos/` está en el mismo equipo.
+- **Restaurar copia:** reemplaza todos los datos por los de la copia. Antes guarda los datos actuales en `respaldos/`.
 
 ## 📥 Importar productos
 Usa un CSV con encabezados en la primera fila, igual al que exporta la app:
@@ -104,7 +106,8 @@ Interfaz (app/ui)  →  Servicio (reglas de negocio)  →  Repositorio (SQL)  �
 | `app/importador.py` | Lectura y conversión de los CSV que se importan |
 | `app/backup.py` | Crear, rotar y restaurar copias de seguridad |
 | `construir_exe.py` | Genera el `.exe` con PyInstaller |
-| `app/ui/` | Ventana principal, pestañas, tablas y formularios |
+| `app/ui/` | Ventana principal, pantallas, tablas y formularios |
+| `app/ui/tema.py` | Colores, fuente y estilos de toda la interfaz |
 | `tests/` | Tests del repositorio y del servicio |
 
 ### Decisiones de diseño

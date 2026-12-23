@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 from app.services import InventarioError, InventarioService
+from app.ui import tema
 from app.ui.products_view import ProductsView
 from app.ui.profits_view import ProfitsView
 from app.ui.reports_view import ReportsView
@@ -13,49 +14,80 @@ from app.ui.reports_view import ReportsView
 
 class MainWindow(ctk.CTk):
     def __init__(self, service: InventarioService):
+        tema.aplicar()
         super().__init__()
         self.service = service
         self.title("Gestor de Inventario Offline")
-        self.geometry("1150x680")
-        self.minsize(1000, 560)
+        self.geometry("1240x740")
+        self.minsize(1080, 620)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-        cabecera = ctk.CTkFrame(self, fg_color="transparent")
-        cabecera.pack(fill="x", padx=20, pady=(16, 0))
-        ctk.CTkLabel(
-            cabecera, text="📦 Gestor de Inventario", font=ctk.CTkFont(size=22, weight="bold")
-        ).pack(side="left")
-        ctk.CTkButton(cabecera, text="Restaurar", width=100, fg_color="gray", command=self.restaurar).pack(
-            side="right"
-        )
-        ctk.CTkButton(cabecera, text="Respaldar", width=100, command=self.respaldar).pack(
-            side="right", padx=(0, 8)
-        )
-
-        # command: al cambiar de pestaña, se recargan sus datos
-        self.pestanas = ctk.CTkTabview(self, command=self._al_cambiar_pestana)
-        self.pestanas.pack(fill="both", expand=True, padx=16, pady=(4, 16))
-
-        tab_productos = self.pestanas.add("Productos")
-        tab_reportes = self.pestanas.add("Reportes")
-        tab_ganancias = self.pestanas.add("Ganancias")
-
-        self.vista_productos = ProductsView(tab_productos, service)
-        self.vista_productos.pack(fill="both", expand=True)
-
-        self.vista_reportes = ReportsView(tab_reportes, service)
-        self.vista_reportes.pack(fill="both", expand=True)
-
-        self.vista_ganancias = ProfitsView(tab_ganancias, service)
-        self.vista_ganancias.pack(fill="both", expand=True)
-
+        contenido = ctk.CTkFrame(self, fg_color="transparent")
+        contenido.grid(row=0, column=1, sticky="nsew", padx=24, pady=20)
+        self.vista_productos = ProductsView(contenido, service)
+        self.vista_reportes = ReportsView(contenido, service)
+        self.vista_ganancias = ProfitsView(contenido, service)
         self.vistas = {
             "Productos": self.vista_productos,
             "Reportes": self.vista_reportes,
             "Ganancias": self.vista_ganancias,
         }
+        self._crear_menu_lateral()
+        self.mostrar("Productos")
 
-    def _al_cambiar_pestana(self):
-        self.vistas[self.pestanas.get()].recargar()
+    def _crear_menu_lateral(self):
+        menu = ctk.CTkFrame(self, width=200, corner_radius=0, fg_color=tema.LATERAL)
+        menu.grid(row=0, column=0, sticky="ns")
+        menu.pack_propagate(False)  # mantiene el ancho aunque los botones sean más angostos
+
+        ctk.CTkLabel(menu, text="Inventario", font=ctk.CTkFont(size=20, weight="bold")).pack(
+            anchor="w", padx=20, pady=(22, 20)
+        )
+        self.botones_menu = {}
+        for nombre in self.vistas:
+            boton = self._boton_menu(menu, nombre, lambda n=nombre: self.mostrar(n))
+            boton.pack(fill="x", padx=12, pady=2)
+            self.botones_menu[nombre] = boton
+
+        # Se agregan de abajo hacia arriba
+        self._boton_menu(menu, "Restaurar copia", self.restaurar).pack(
+            side="bottom", fill="x", padx=12, pady=(2, 16)
+        )
+        self._boton_menu(menu, "Respaldar datos", self.respaldar).pack(
+            side="bottom", fill="x", padx=12, pady=2
+        )
+        ctk.CTkLabel(
+            menu, text="Copias de seguridad", text_color=tema.TEXTO_TENUE, font=ctk.CTkFont(size=12)
+        ).pack(side="bottom", anchor="w", padx=20, pady=(0, 4))
+
+    @staticmethod
+    def _boton_menu(master, texto: str, comando) -> ctk.CTkButton:
+        return ctk.CTkButton(
+            master,
+            text=texto,
+            command=comando,
+            anchor="w",
+            height=38,
+            fg_color="transparent",
+            hover_color=tema.ELEVADO,
+            text_color=tema.TEXTO,
+            font=ctk.CTkFont(size=14),
+        )
+
+    def mostrar(self, nombre: str):
+        """Cambia de pantalla y vuelve a leer sus datos."""
+        self.actual = nombre
+        for otro, vista in self.vistas.items():
+            activo = otro == nombre
+            self.botones_menu[otro].configure(
+                fg_color=tema.ACENTO if activo else "transparent",
+                hover_color=tema.ACENTO_HOVER if activo else tema.ELEVADO,
+            )
+            if not activo:
+                vista.pack_forget()
+        self.vistas[nombre].pack(fill="both", expand=True)
+        self.vistas[nombre].recargar()
 
     # ------------------------------------------------------------------
     # Copias de seguridad
@@ -105,5 +137,5 @@ class MainWindow(ctk.CTk):
         except InventarioError as e:
             messagebox.showerror("Error al restaurar", str(e))
             return
-        self._al_cambiar_pestana()  # recarga la pestaña visible
+        self.mostrar(self.actual)  # recarga la pantalla visible
         messagebox.showinfo("Datos restaurados", f"Los datos anteriores quedaron guardados en:\n{previa}")
